@@ -13,4 +13,8 @@ terraform {
 provider "google" {
   project = "ome-production"
   region  = "europe-west1"
+
+  # The Billing Budgets API needs a quota project when you log in as a user (ADC).
+  user_project_override = true
+  billing_project       = "ome-production"
 }
