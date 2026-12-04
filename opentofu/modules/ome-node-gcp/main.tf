@@ -107,3 +107,18 @@ resource "google_compute_firewall" "ssh" {
     ports    = ["22"]
   }
 }
+
+# Ping from anywhere, so peers and admins can check that the node is up. Only ICMP:
+# no port is opened by this rule.
+resource "google_compute_firewall" "icmp" {
+  project       = var.project_id
+  name          = "${var.name}-allow-icmp"
+  network       = google_compute_network.node.id
+  direction     = "INGRESS"
+  source_ranges = ["0.0.0.0/0"]
+  target_tags   = [var.name]
+
+  allow {
+    protocol = "icmp"
+  }
+}
