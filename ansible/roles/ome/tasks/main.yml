@@ -10,6 +10,19 @@
       encrypted vault.yml for this environment (see docs/runbook.md).
     quiet: true
 
+- name: Pull the three OME images before changing anything
+  # Fails here, before any change on the server, when an image or its tag
+  # is missing in the registry (for example ome-nntp:staging before the
+  # first promotion to staging). The stack starts later from these images;
+  # newer versions stay the job of Watchtower.
+  community.docker.docker_image_pull:
+    name: "{{ item }}"
+    pull: not_present
+  loop:
+    - "{{ ome_nntp_image }}"
+    - "{{ ome_api_image }}"
+    - "{{ ome_frontend_image }}"
+
 - name: Create the application directory
   ansible.builtin.file:
     path: "{{ ome_base_dir }}"
