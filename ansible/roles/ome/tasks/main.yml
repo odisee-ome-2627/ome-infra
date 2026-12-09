@@ -18,13 +18,6 @@
     group: root
     mode: "0755"
 
-- name: Remove the old fork checkout
-  # Only needed to build the NNTP image, which is now pulled from GHCR.
-  # It also held a copy of config.json with the passwords.
-  ansible.builtin.file:
-    path: "{{ ome_old_src_dir }}"
-    state: absent
-
 - name: Build the NNTP peers from the other nodes in the inventory
   ansible.builtin.set_fact:
     ome_nntp_peers: "{{ ome_nntp_peers + [ome_peer] }}"
@@ -109,7 +102,7 @@
     enabled: true
     state: started
     daemon_reload: true
-    
+
 - name: Apply the firewall changes before NNTP is published
   ansible.builtin.meta: flush_handlers
 
@@ -160,3 +153,13 @@
   until: ome_api_check.status not in [502, 503, 504, -1]
   retries: 12
   delay: 5
+
+- name: Remove the old fork checkout
+  # It was only needed to build the NNTP image, now pulled from GHCR, and
+  # it held a copy of config.json with the passwords. Removed only here,
+  # once the new stack answers: until then the old containers still mount
+  # the config.json in it, so a run that fails earlier leaves them able to
+  # start. Remove this task once every node ran this role once.
+  ansible.builtin.file:
+    path: "{{ ome_old_src_dir }}"
+    state: absent
