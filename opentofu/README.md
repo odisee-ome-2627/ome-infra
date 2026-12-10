@@ -1,0 +1,51 @@
+# OpenTofu: our nodes in a public cloud
+
+OpenTofu creates the cloud part of a node: its network, a fixed public address, a Debian VM and
+the firewall rules. The node itself (Docker, `config.json`, `compose.yaml`) is installed on the VM
+by following the install guide of the product, like a partner would.
+
+| Folder | What |
+| ------ | ---- |
+| `modules/ome-node-gcp/` | One OME node on Google Cloud. Reusable: nothing of ours in it. |
+| `production/` | Our production node `ome-prod-1` (project `ome-production`) and the budget alert. |
+
+## Before the first run (once per project)
+
+1. Log in twice: `gcloud auth login` (you) and `gcloud auth application-default login` (OpenTofu).
+2. Turn on the Cloud Resource Manager API by hand. OpenTofu needs it to read which APIs are on, so it
+   cannot turn it on itself:
+
+   ```shell
+   gcloud services enable cloudresourcemanager.googleapis.com --project ome-production
+   ```
+
+## Run
+
+```shell
+cd opentofu/production
+export TF_VAR_billing_account=<ID from Billing → Account management>  # kept out of Git
+tofu init
+tofu plan
+tofu apply
+```
+
+A second `tofu plan` must show `No changes`.
+
+## Log in on the VM
+
+SSH is only open to Google's Identity-Aware Proxy (IAP), never to the internet. You log in with your
+Google account (OS Login); `gcloud` makes an SSH key on first use and adds it to your account:
+
+```shell
+gcloud compute ssh ome-prod-1 --zone europe-west1-b --project ome-production --tunnel-through-iap
+```
+
+## Peers
+
+Port 119 is closed until `peer_ips` in `production/main.tf` lists a peer. On the VM, the node's own
+firewall (`ome_nntp`) checks the peers again.
+
+## State
+
+The state (`terraform.tfstate`) is local for now and never in Git (`.gitignore`). Later it moves to
+a Cloud Storage bucket, so the team can share it.

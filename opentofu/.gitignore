@@ -1,0 +1,10 @@
+# Providers downloaded by tofu init
+.terraform/
+
+# The state lists every resource with its addresses and IDs, and can hold secrets.
+# Local for now; later in a Cloud Storage bucket.
+*.tfstate
+*.tfstate.*
+
+# Plans saved with tofu plan -out.
+*.tfplan
