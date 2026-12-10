@@ -1,6 +1,6 @@
 # Architecture
 
-Last updated: 17-10-2026
+Last updated: 09-12-2026
 
 ## Overview
 
@@ -14,7 +14,7 @@ flowchart LR
     M -->|PR, promotion-guard| S[staging]
     S -->|PR, promotion-guard| P[production]
     CI[publish-images workflow]
-    GHCR[(GHCR<br/>ome-api, ome-frontend<br/>tags: dev / staging / production)]
+    GHCR[(GHCR<br/>ome-api, ome-frontend, ome-nntp<br/>tags: dev / staging / production)]
     M & S & P -->|push| CI -->|build + push| GHCR
     INFRA[ome-infra<br/>Ansible + cloud-init + docs]
   end
@@ -36,11 +36,11 @@ flowchart LR
 
 | Component | Responsibility | Runs when |
 |---|---|---|
-| `publish-images` (GitHub Actions, fork) | Builds the API and frontend images, pushes them to GHCR | push to `main`, `staging`, `production` |
+| `publish-images` (GitHub Actions, fork) | Builds the API, frontend and NNTP images, pushes them to GHCR | push to `main`, `staging`, `production` |
 | `promotion-guard` (GitHub Actions, fork) | Only allows `main → staging` and `staging → production` PRs | PR into `staging` / `production` |
 | cloud-init | Creates the `ansible` user on a new VM | first boot only |
 | Ansible (`ome-infra`) | Configures the server: packages, firewall, Docker, config, app, monitoring | when infrastructure changes |
-| Watchtower (on each VM) | Replaces API/frontend containers when a new image appears for its tag | every 5 minutes |
+| Watchtower (on each VM) | Replaces the NNTP, API and frontend containers when a new image appears for its tag | every 5 minutes |
 | Uptime Kuma (on `ome-staging`) | Checks frontend and API of every environment, alerts in Discord | every 60 seconds |
 
 ## Inside one server
@@ -56,19 +56,22 @@ flowchart TB
       NNTP[nntp-server<br/>INN2 :119<br/>172.21.0.2]
     end
     WT[watchtower]
-    CFG[/opt/ome/src/config.json<br/>rendered from Vault, mode 0600/]
+    CFG[/opt/ome/config.json<br/>rendered from Vault, mode 0600/]
+    VOL[(volumes nntp-db, nntp-spool<br/>articles, history, backlog)]
   end
 
   FE -->|/api/ proxy| API
   API -->|NNTP + auth| NNTP
   CFG -.->|secret ome_config<br/>/run/secrets/ome_config| API & NNTP
-  WT -.->|updates labelled containers| FE & API
+  NNTP --- VOL
+  WT -.->|updates labelled containers| FE & API & NNTP
   GHCR[(GHCR)] -.-> WT
 ```
 
 At start, each container reads `/run/secrets/ome_config` with its entrypoint script: the API
 renders its `.env`, NNTP renders the INN configuration. No image contains `config.json`
-(ADR 0009).
+(ADR 0009). INN keeps its articles, history and backlog in the volumes `nntp-db` and
+`nntp-spool`, so a new image (from Watchtower or Ansible) keeps them.
 
 ### Ports
 
@@ -78,18 +81,17 @@ renders its `.env`, NNTP renders the INN configuration. No image contains `confi
 | 80/tcp | `imls-react` | school network (the application) |
 | 3001/tcp | Uptime Kuma, `ome-staging` only | school network (monitoring dashboard) |
 | 8000/tcp | `fastapi-server` | Docker network only (through nginx `/api/`) |
-| 119/tcp | `nntp-server` | Docker network only. **Never published**: NNTP peering has no authentication. |
+| 119/tcp | `nntp-server` | Only the peers, and only on a node with peers (staging). NNTP peering has no authentication, so the nftables table `ome_nntp` lets only the peers through (ADR 0010). On a node without peers it is not published. |
 
-Docker publishes ports with its own firewall rules, bypassing firewalld. That is why only the
-frontend (and Uptime Kuma) have a `ports:` entry; the firewalld rules document the intent.
+Docker publishes ports with its own firewall rules, bypassing firewalld. That is why the
+firewalld rules only document the intent, and why NNTP needs its own nftables table.
 
 ### Where the configuration comes from
 
 | Item | Source | Contains secrets? |
 |---|---|---|
-| API and frontend images | GHCR, built in CI from the fork | No |
-| NNTP image | built on the VM by Ansible from the fork | No |
-| `/opt/ome/src/config.json` | Ansible template + Vault, mode 0600 | Yes; mounted as the `ome_config` secret |
+| NNTP, API and frontend images | GHCR, built in CI from the fork; nothing is built on the VM | No |
+| `/opt/ome/config.json` | Ansible template + Vault, mode 0600 | Yes; mounted as the `ome_config` secret |
 | Vault password | each admin's `~/.ansible/ome-vault-password` | never in Git |
 | Discord webhook (alerts) | Uptime Kuma data volume on `ome-staging` | never in Git |
 
@@ -107,7 +109,7 @@ sequenceDiagram
   GH->>GH: CI checks + approval (ruleset)
   Dev->>GH: merge
   GH->>CI: push event on main
-  CI->>R: push ome-api:dev, ome-frontend:dev (+ dev-<sha>)
+  CI->>R: push ome-api:dev, ome-frontend:dev, ome-nntp:dev (+ dev-<sha>)
   loop every 5 minutes
     WT->>R: new digest for :dev?
   end
@@ -115,7 +117,9 @@ sequenceDiagram
 ```
 
 Promotion to staging or production is the same flow, started by a PR `main → staging`
-or `staging → production`.
+or `staging → production`. The tags `ome-nntp:staging` and `ome-nntp:production` only exist
+after the first promotion since the NNTP image moved to CI (20-11-2026); until then, the role
+`ome` stops before it changes anything on those servers.
 
 ## More
 
