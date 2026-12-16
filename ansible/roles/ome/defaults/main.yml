@@ -48,6 +48,25 @@ ome_cms_plugin: server.plugins.qubes.plugin.QubesPlugin
 ome_nntp_peers: []
 ome_nntp_port: 119
 
+# --- TLS between peers (optional, see "TLS between peers" in docs/runbook.md) ---
+# Off: peers reach each other with plain NNTP on ome_nntp_port, as before.
+# On: a stunnel sidecar shares the network of the NNTP container and carries NNTP between
+# the nodes over mutual TLS with pinned certificates. Only ome_nntp_tls_port is published.
+ome_nntp_tls_enabled: false
+ome_nntp_tls_port: 5119
+# own.crt, own.key and peers/<peer name>.crt, mounted read-only at /certs in the sidecar.
+ome_nntp_tls_dir: "{{ ome_base_dir }}/tls"
+ome_stunnel_image: "{{ ome_registry }}/ome-stunnel:{{ ome_image_tag }}"
+# Per node, in host_vars/<host>/: ome_tls_cert (the PEM certificate, public) in vars.yml
+# and vault_ome_tls_key (the private key) in the encrypted vault.yml. The certificate is
+# for the name of the node (inventory name, or ome_hostname): CN and subjectAltName DNS.
+ome_tls_key: "{{ vault_ome_tls_key | default('') }}"
+# Watchtower may update these containers. With TLS on, the NNTP container is left out:
+# when Watchtower replaces it, the sidecar stays in the old network, and its watchdog only
+# recovers from a short restart (#510).
+ome_nntp_watchtower: "{{ not ome_nntp_tls_enabled }}"
+ome_stunnel_watchtower: true
+
 ome_nntp_user: ome
 ome_nntp_debug_user: debugreader
 # Secrets come from the encrypted vault.yml of each environment.
