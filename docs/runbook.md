@@ -246,8 +246,7 @@ The API and frontend images for the environment must exist in your registry (`om
 
 ### 4.1 How it works
 
-If there is another firewall between your nodes (a cloud security group, a router), allow TCP 119
-between the nodes there as well (TCP 5119 with TLS between peers, chapter 4.5). For every node, the role `ome`:
+Nodes exchange articles over NNTP (port 119). For every node, the role `ome`:
 
 1. **builds the list of peers** from the inventory: every other host in `ome_nodes`. A node in an
    environment with one server has no peers, and nothing below is switched on;
@@ -262,7 +261,7 @@ boot by the service `ome-nntp-firewall`, before Docker. If it cannot be loaded, 
 start (fail closed): a node that is down is better than a node that is open.
 
 If there is another firewall between your nodes (a cloud security group, a router), allow TCP 119
-between the nodes there as well.
+between the nodes there as well (TCP 5119 with TLS between peers, chapter 4.5).
 
 ### 4.2 Add or remove a node
 
