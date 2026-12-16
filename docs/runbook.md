@@ -305,6 +305,89 @@ sudo docker compose -f /opt/ome/compose.yml exec -T nntp-server grep '^ome\.' /v
 The newsgroups of each plugin are listed in `server/plugins/<plugin>/README.md` of the application
 repository. The test of chapter 5 creates its own group `ome.test`.
 
+### 4.5 TLS between peers (optional)
+
+Off by default: the nodes use plain NNTP on port 119 as above. With `ome_nntp_tls_enabled: true`
+a sidecar container `nntp-tls` (image `ome-stunnel`) shares the network of the NNTP container and
+carries NNTP between the nodes over mutual TLS. Each node only accepts the pinned certificate of
+each peer. Port 119 is no longer published; only port 5119 (`ome_nntp_tls_port`) is, and the
+nftables table keeps it closed to everyone but the peers. See "TLS between peers" in `INSTALL.md`
+of the application repository for how the sidecar works.
+
+With TLS the nodes reach each other by **name**, not by address: the sidecar sends its own name
+(`hostname` in `config.json`, the inventory name of the node, or `ome_hostname`) and checks the
+name in the certificate of the peer. The role maps the names to the addresses of the inventory
+(`extra_hosts` in `compose.yml`), so no DNS is needed.
+
+1. **Make a certificate per node**, for its name (the inventory name, unless `ome_hostname` is
+   set), on the machine where you run Ansible. The key never leaves your vault:
+
+   ```bash
+   name=<node-name>
+   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
+     -keyout "${name}.key" -out "${name}.crt" -subj "/CN=${name}" \
+     -addext "subjectAltName=DNS:${name}"
+   ```
+
+2. **Put the certificate in `host_vars/<node-name>/vars.yml`** of the inventory (it is public; the
+   other nodes pin it):
+
+   ```yaml
+   ome_tls_cert: |
+     -----BEGIN CERTIFICATE-----
+     ...
+     -----END CERTIFICATE-----
+   ```
+
+3. **Put the key in `host_vars/<node-name>/vault.yml`**, encrypted, and delete the `.key` file:
+
+   ```bash
+   ansible-vault create inventories/<env>/host_vars/<node-name>/vault.yml
+   ```
+
+   ```yaml
+   vault_ome_tls_key: |
+     -----BEGIN PRIVATE KEY-----
+     ...
+     -----END PRIVATE KEY-----
+   ```
+
+4. **Switch it on** for the environment, in `inventories/<env>/group_vars/all/vars.yml`:
+
+   ```yaml
+   ome_nntp_tls_enabled: true
+   ```
+
+5. **Run `site.yml` for the whole environment**: both sides of a peering must use TLS at the same
+   time. The role stops with a clear message when a node has no certificate or key.
+
+6. **Check** on a node:
+
+   ```bash
+   sudo docker compose -f /opt/ome/compose.yml ps                  # nntp-tls is Up
+   sudo docker compose -f /opt/ome/compose.yml logs nntp-tls | tail # "Configuration successful"
+   sudo ss -tlnp | grep -E ':(119|5119)\b'                           # only 0.0.0.0:5119
+   ```
+
+   Then run the test of chapter 5. On the receiving node, `docker compose logs nntp-server` shows
+   the peer as `127.0.1.1` (connected through the sidecar) instead of its address.
+
+Watchtower does not update the NNTP container while TLS is on (`ome_nntp_watchtower`): when the
+NNTP container is replaced or down for long, the sidecar stays behind in the old network and
+peering stops until the sidecar is restarted (issue #510). Update NNTP with Compose instead: it
+restarts the sidecar after it replaces the NNTP container (`depends_on` with `restart: true`):
+
+```bash
+sudo docker compose -f /opt/ome/compose.yml pull nntp-server
+sudo docker compose -f /opt/ome/compose.yml up -d
+```
+
+If peering stops after the NNTP container was down, restart the sidecar:
+
+```bash
+sudo docker compose -f /opt/ome/compose.yml up -d --force-recreate nntp-tls
+```
+
 ---
 
 ## 5. Test peering
