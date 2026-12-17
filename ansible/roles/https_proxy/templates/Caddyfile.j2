@@ -1,0 +1,27 @@
+# {{ ansible_managed }}
+{
+	# No admin API: a change of this file recreates the container.
+	admin off
+	persist_config off
+	# The redirect to HTTPS is written out below.
+	auto_https disable_redirects
+	# A browser sends no server name when it connects to an IP address.
+	default_sni {{ https_proxy_hosts | first }}
+	# The certificate authority is only for this server, so don't add it to the container.
+	skip_install_trust
+	servers {
+		# No HTTP/3, so no UDP port to open.
+		protocols h1 h2
+	}
+}
+
+http:// {
+	redir https://{host}{uri} permanent
+}
+
+{{ https_proxy_hosts | map('regex_replace', '^', 'https://') | join(', ') }} {
+	# A certificate from Caddy's own certificate authority. The servers are on a private
+	# network without a public name, so a public authority cannot check them.
+	tls internal
+	reverse_proxy {{ https_proxy_upstream }}
+}

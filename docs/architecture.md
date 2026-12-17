@@ -47,7 +47,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-  USER[Browser] -->|HTTP :80| FE
+  USER[Browser] -->|HTTPS :443| PROXY
 
   subgraph VM["VM (Rocky Linux 10, firewalld, Docker CE)"]
     subgraph NET["Docker network ome_net 172.21.0.0/24"]
@@ -55,11 +55,13 @@ flowchart TB
       API[fastapi-server<br/>FastAPI :8000<br/>172.21.0.3]
       NNTP[nntp-server<br/>INN2 :119<br/>172.21.0.2]
     end
+    PROXY[Caddy<br/>not on dev: there the browser<br/>reaches the frontend on :80]
     WT[watchtower]
     CFG[/opt/ome/config.json<br/>rendered from Vault, mode 0600/]
     VOL[(volumes nntp-db, nntp-spool<br/>articles, history, backlog)]
   end
 
+  PROXY -->|127.0.0.1:8080| FE
   FE -->|/api/ proxy| API
   API -->|NNTP + auth| NNTP
   CFG -.->|secret ome_config<br/>/run/secrets/ome_config| API & NNTP
@@ -78,7 +80,9 @@ renders its `.env`, NNTP renders the INN configuration. No image contains `confi
 | Port | Where | Reachable from |
 |---|---|---|
 | 22/tcp | every VM | school network (SSH, Ansible) |
-| 80/tcp | `imls-react` | school network (the application) |
+| 443/tcp | Caddy (role `https_proxy`), staging and production | school network (the application, HTTPS) |
+| 80/tcp | Caddy on staging and production (only redirects to HTTPS), `imls-react` on dev | school network |
+| 8080/tcp | `imls-react`, staging and production | the server itself only (`127.0.0.1`, for Caddy) |
 | 3001/tcp | Uptime Kuma, `ome-staging` only | school network (monitoring dashboard) |
 | 8000/tcp | `fastapi-server` | Docker network only (through nginx `/api/`) |
 | 119/tcp | `nntp-server` | Only the peers, and only on a node with peers (staging). NNTP peering has no authentication, so the nftables table `ome_nntp` lets only the peers through (ADR 0010). On a node without peers it is not published. |

@@ -235,7 +235,8 @@ The first login can be set up in two ways:
 
    Expect four containers `Up` and `HTTP/1.1 200 OK`. In a browser, the frontend is at
    `http://<server-ip>/imls/`, on port 80 (`ome_frontend_port`). Port 4000 in the README of the
-   application is only for local development.
+   application is only for local development. With `https_proxy_enabled` (chapter 9.1) the address
+   is `https://<server-ip>/imls/`, and `curl -I http://...` shows `301 Moved Permanently`.
 7. **Create the newsgroups** the node must carry (chapter 4.4) and **test peering** (chapter 5).
 
 The API and frontend images for the environment must exist in your registry (`ome_registry`) first.
@@ -522,6 +523,42 @@ Change a password with `ansible-vault edit`, then run the playbook: the containe
 with the new configuration (ADR 0009). Before a commit, the file must start with
 `$ANSIBLE_VAULT;1.1;AES256`. Never paste the content of a vault in a chat.
 
+### 9.1 HTTPS for the website
+
+The role `https_proxy` puts Caddy in front of the website (ADR 0011).
+
+1. **Switch it on** in `inventories/<env>/group_vars/all/vars.yml`, and run `site.yml`:
+
+   ```yaml
+   https_proxy_enabled: true
+   ```
+
+2. **Trust the certificate.** Every server has its own certificate authority. Copy its root
+   certificate (public) to your laptop:
+
+   ```bash
+   ssh ansible@<server-ip> 'sudo cat /opt/https-proxy/data/caddy/pki/authorities/local/root.crt' > <node-name>.crt
+   ```
+
+   Add it in your browser or operating system as a trusted root certificate. On Windows: open the
+   file, **Install Certificate**, and choose the store **Trusted Root Certification Authorities**.
+   Never copy `root.key`: with that key, someone can make certificates that you trust.
+
+3. **Check:**
+
+   ```bash
+   curl --cacert <node-name>.crt -I https://<server-ip>/imls/    # 200
+   curl -I http://<server-ip>/imls/                              # 301 to https://
+   curl -I http://<server-ip>:8080/imls/                         # fails: only open on the server itself
+   ```
+
+**Switch it off:** stop Caddy first, because it uses port 80. Then set the variable to `false` and
+run `site.yml`:
+
+```bash
+sudo docker compose -f /opt/https-proxy/compose.yml down
+```
+
 ---
 
 ## 10. Troubleshooting
@@ -555,7 +592,8 @@ with the new configuration (ADR 0009). Before a commit, the file must start with
 - **INN logs to syslog**, which does not run in the container: `news.notice` stays empty. The
   article log lags behind because innd runs in debug mode (chapter 8).
 - **The peering test** only covers nodes in one inventory, not peering with another organisation.
-- No DNS or HTTPS yet (#108, #109).
+- No DNS yet (#108). HTTPS uses our own certificate authority (chapter 9.1), and is not on for dev
+  and the Uptime Kuma dashboard.
 
 ---
 

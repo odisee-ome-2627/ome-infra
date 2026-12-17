@@ -6,6 +6,9 @@
     - common
     - docker
     - ome
+    # After ome: that role first moves the frontend away from port 80.
+    - role: https_proxy
+      when: https_proxy_enabled | default(false) | bool
   
 - name: Configure monitoring
   ansible.builtin.import_playbook: monitoring.yml

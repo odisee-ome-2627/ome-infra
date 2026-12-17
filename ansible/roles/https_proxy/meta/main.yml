@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  role_name: https_proxy
+  author: odisee-ome-2627
+  description: HTTPS for the OME website, with Caddy and its own certificate authority
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: EL
+      versions:
+        - "10"
+dependencies: []
