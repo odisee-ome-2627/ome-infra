@@ -315,53 +315,34 @@ nftables table keeps it closed to everyone but the peers. See "TLS between peers
 of the application repository for how the sidecar works.
 
 With TLS the nodes reach each other by **name**, not by address: the sidecar sends its own name
-(`hostname` in `config.json`, the inventory name of the node, or `ome_hostname`) and checks the
-name in the certificate of the peer. The role maps the names to the addresses of the inventory
-(`extra_hosts` in `compose.yml`), so no DNS is needed.
+(`hostname` in `config.json`, the inventory name of the node) and checks the name in the
+certificate of the peer. The role maps the names to the addresses of the inventory (`extra_hosts`
+in `compose.yml`), so no DNS is needed. Do not set `ome_hostname` on a node with TLS: the
+certificate is made for the inventory name.
 
-1. **Make a certificate per node**, for its name (the inventory name, unless `ome_hostname` is
-   set), on the machine where you run Ansible. The key never leaves your vault:
-
-   ```bash
-   name=<node-name>
-   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
-     -keyout "${name}.key" -out "${name}.crt" -subj "/CN=${name}" \
-     -addext "subjectAltName=DNS:${name}"
-   ```
-
-2. **Put the certificate in `host_vars/<node-name>/vars.yml`** of the inventory (it is public; the
-   other nodes pin it):
-
-   ```yaml
-   ome_tls_cert: |
-     -----BEGIN CERTIFICATE-----
-     ...
-     -----END CERTIFICATE-----
-   ```
-
-3. **Put the key in `host_vars/<node-name>/vault.yml`**, encrypted, and delete the `.key` file:
+1. **Make a certificate per node** with the script, on the machine where you run Ansible, from the
+   folder `ansible/`. It needs the vault password (chapter 1.3):
 
    ```bash
-   ansible-vault create inventories/<env>/host_vars/<node-name>/vault.yml
+   scripts/new-tls-cert.sh inventories/<env> <node-name> [<node-name> ...]
    ```
 
-   ```yaml
-   vault_ome_tls_key: |
-     -----BEGIN PRIVATE KEY-----
-     ...
-     -----END PRIVATE KEY-----
-   ```
+   For each node it writes the certificate (public: the other nodes pin it) to
+   `host_vars/<node-name>/vars.yml` as `ome_tls_cert`, and the key, encrypted with ansible-vault, to
+   `host_vars/<node-name>/vault.yml` as `vault_ome_tls_key`. The key is never written unencrypted
+   outside a temporary folder that the script removes. A node that already has one of these files
+   is skipped. Commit both files.
 
-4. **Switch it on** for the environment, in `inventories/<env>/group_vars/all/vars.yml`:
+2. **Switch it on** for the environment, in `inventories/<env>/group_vars/all/vars.yml`:
 
    ```yaml
    ome_nntp_tls_enabled: true
    ```
 
-5. **Run `site.yml` for the whole environment**: both sides of a peering must use TLS at the same
+3. **Run `site.yml` for the whole environment**: both sides of a peering must use TLS at the same
    time. The role stops with a clear message when a node has no certificate or key.
 
-6. **Check** on a node:
+4. **Check** on a node:
 
    ```bash
    sudo docker compose -f /opt/ome/compose.yml ps                  # nntp-tls is Up
@@ -387,6 +368,18 @@ If peering stops after the NNTP container was down, restart the sidecar:
 ```bash
 sudo docker compose -f /opt/ome/compose.yml up -d --force-recreate nntp-tls
 ```
+
+**Renew the certificates.** The certificates are valid for 365 days. When the certificate of a
+node expires, its peers refuse it and peering with that node stops. Check the date on a node:
+
+```bash
+sudo openssl x509 -in /opt/ome/tls/own.crt -noout -enddate
+```
+
+To renew, remove `vars.yml` and `vault.yml` in `host_vars/<node-name>/`, make a new certificate
+with the script, and run `site.yml` for the whole environment: the peers must pin the new
+certificate as well. Peering with that node stops between the moment the first and the last node
+get the new files, so renew all nodes in one run of `site.yml`, before the old certificates expire.
 
 ---
 
@@ -508,6 +501,9 @@ Not covered yet: a restart of the **sending** node during the interruption (chap
 your environment follows (`ome_image_tag`, by default the name of the environment), Watchtower
 replaces the container. Nothing is built on the servers.
 
+With TLS between peers (chapter 4.5), Watchtower does **not** update the NNTP container: update it
+with Compose as described there.
+
 NNTP keeps its articles, history and backlog in the volumes `nntp-db` and `nntp-spool`, so a new
 image keeps them. Watchtower gives innd 30 seconds to stop cleanly (`--stop-timeout`, the same as
 `stop_grace_period` in the compose file).
@@ -547,6 +543,14 @@ after. There are two ways.
       sudo docker pull ghcr.io/<org>/ome-api:<env>-<sha>
       sudo docker tag ghcr.io/<org>/ome-api:<env>-<sha> ghcr.io/<org>/ome-api:<env>
       sudo docker compose -f /opt/ome/compose.yml up -d --no-deps fastapi-server
+      ```
+
+      With TLS between peers, a new NNTP container also needs a new sidecar: `--no-deps` does not
+      restart it, and it stays behind in the old network (#510). After `up -d --no-deps
+      nntp-server`, run:
+
+      ```bash
+      sudo docker compose -f /opt/ome/compose.yml up -d --force-recreate nntp-tls
       ```
 
    3. Revert in Git as in way 1, and wait until the fixed image is published.
@@ -626,7 +630,8 @@ with the new configuration (ADR 0009). Before a commit, the file must start with
 | Playbook: image `... not found` | The image does not exist in your registry under the tag of the environment yet. |
 | API `Restarting`: `Config not found at /run/secrets/ome_config` | The `ome_config` secret is missing in the compose template (ADR 0009). |
 | API calls return 502 | `sudo docker compose -f /opt/ome/compose.yml logs fastapi-server` |
-| Watchtower: `Failed to retrieve image info … No such image` for NNTP | The NNTP container runs an image that no longer exists (it was rebuilt, but the container was not recreated). Run `site.yml`, or recreate it: `sudo docker compose -f /opt/ome/compose.yml up -d --force-recreate --no-deps nntp-server`. |
+| Watchtower: `Failed to retrieve image info … No such image` for NNTP | The NNTP container runs an image that no longer exists (it was rebuilt, but the container was not recreated). Run `site.yml`, or recreate it: `sudo docker compose -f /opt/ome/compose.yml up -d --force-recreate --no-deps nntp-server` (with TLS between peers, then also `up -d --force-recreate nntp-tls`). |
+| TLS between peers: peering stops after the NNTP container was restarted or down | The sidecar stayed in the old network (#510). Check with `sudo nsenter -t $(sudo docker inspect -f '{{.State.Pid}}' ome-nntp-server-1) -n ss -tln`: without `:5119`, run `sudo docker compose -f /opt/ome/compose.yml up -d --force-recreate nntp-tls`. |
 
 ---
 
@@ -639,6 +644,8 @@ with the new configuration (ADR 0009). Before a commit, the file must start with
   article log lags behind because innd runs in debug mode (chapter 8).
 - **The peering test** only covers nodes in one inventory, not peering with another organisation.
 - No DNS or HTTPS yet (#108, #109).
+- **TLS between peers:** the sidecar does not follow a NNTP container that is down for long or
+  restarted twice in a row, and Watchtower does not update NNTP (#510, chapter 4.5).
 
 ---
 
