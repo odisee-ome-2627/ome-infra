@@ -12,8 +12,8 @@ This repository only holds how we **host** it, so nothing here ends up in ISKME'
 | Environment | Server | Follows branch | Image tag | URL (school network) |
 |---|---|---|---|---|
 | dev | `ome-development` | `main` | `dev` | http://10.129.80.46/ |
-| staging | `ome-staging` | `staging` | `staging` | http://10.129.80.47/ |
-| production | `ome-production` | `production` | `production` | http://10.129.80.54/ |
+| staging | `ome-staging` | `staging` | `staging` | https://10.129.80.47/ |
+| production | `ome-production` | `production` | `production` | https://10.129.80.54/ |
 
 Monitoring: Uptime Kuma on http://10.129.80.47:3001/, alerts in Discord `#ome-alerts`.
 
@@ -22,7 +22,7 @@ Monitoring: Uptime Kuma on http://10.129.80.47:3001/, alerts in Discord `#ome-al
 | Path | Purpose |
 |---|---|
 | `cloud-init/bootstrap.yml` | First boot of a new VM: key-only `ansible` user with sudo |
-| `ansible/playbooks/site.yml` | Configures every server (roles `common`, `docker`, `ome`) and monitoring |
+| `ansible/playbooks/site.yml` | Configures every server (roles `common`, `docker`, `ome`, `https_proxy`) and monitoring |
 | `ansible/playbooks/monitoring.yml` | Uptime Kuma only (role `monitoring`, on staging) |
 | `ansible/inventories/<env>/` | Servers and encrypted secrets per environment |
 | `docs/architecture.md` | How the pieces fit together |

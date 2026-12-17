@@ -1,2 +1,4 @@
 ---
 ome_env: production
+# The website only over HTTPS (role https_proxy, ADR 0011).
+https_proxy_enabled: true
