@@ -11,4 +11,10 @@
     "password": ome_nntp_debug_password
   },
   "cms_plugin": ome_cms_plugin
-} | to_nice_json(indent=4) }}
+} | combine({
+  "tls": {
+    "enabled": true,
+    "port": ome_nntp_tls_port | int,
+    "cert_dir": "/certs"
+  }
+} if ome_nntp_tls_enabled | bool else {}) | to_nice_json(indent=4) }}

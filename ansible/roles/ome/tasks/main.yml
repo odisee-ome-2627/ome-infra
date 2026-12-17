@@ -10,7 +10,21 @@
       encrypted vault.yml for this environment (see docs/runbook.md).
     quiet: true
 
-- name: Pull the three OME images before changing anything
+- name: Check the certificates for TLS between peers
+  ansible.builtin.assert:
+    that:
+      - ome_tls_cert is defined
+      - ome_tls_key | length > 0
+      - groups['ome_nodes'] | difference([inventory_hostname])
+        | map('extract', hostvars) | selectattr('ome_tls_cert', 'undefined') | list | length == 0
+    fail_msg: >-
+      With ome_nntp_tls_enabled every node in ome_nodes needs ome_tls_cert in
+      host_vars/<host>/vars.yml and vault_ome_tls_key in host_vars/<host>/vault.yml
+      (see "TLS between peers" in docs/runbook.md).
+    quiet: true
+  when: ome_nntp_tls_enabled | bool
+
+- name: Pull the OME images before changing anything
   # Fails here, before any change on the server, when an image or its tag
   # is missing in the registry (for example ome-nntp:staging before the
   # first promotion to staging). The stack starts later from these images;
@@ -18,10 +32,9 @@
   community.docker.docker_image_pull:
     name: "{{ item }}"
     pull: not_present
-  loop:
-    - "{{ ome_nntp_image }}"
-    - "{{ ome_api_image }}"
-    - "{{ ome_frontend_image }}"
+  loop: >-
+    {{ [ome_nntp_image, ome_api_image, ome_frontend_image]
+       + ([ome_stunnel_image] if ome_nntp_tls_enabled | bool else []) }}
 
 - name: Create the application directory
   ansible.builtin.file:
@@ -37,7 +50,13 @@
   vars:
     ome_peer:
       name: "{{ hostvars[item]['ome_hostname'] | default(item) }}"
-      dns_name: "{{ hostvars[item]['ansible_host'] }}"
+      # With TLS the peer is reached by its name: the sidecar sends our name (hostname in
+      # config.json) as SNI and checks the name in the certificate of the peer, so the
+      # dns_name of a peer must be the hostname of that peer. compose.yml.j2 maps the name
+      # to the address (extra_hosts). Without TLS: the address, as before.
+      dns_name: >-
+        {{ (hostvars[item]['ome_hostname'] | default(item)) if ome_nntp_tls_enabled | bool
+           else hostvars[item]['ansible_host'] }}
       port: "{{ ome_nntp_port }}"
       incoming_ip: "{{ hostvars[item]['ansible_host'] }}"
   loop: "{{ groups['ome_nodes'] | difference([inventory_hostname]) }}"
@@ -50,6 +69,51 @@
     group: root
     mode: "0600"
   register: ome_nntp_config
+
+- name: Create the folders for the TLS certificates
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ ome_nntp_tls_dir }}"
+    - "{{ ome_nntp_tls_dir }}/peers"
+  when: ome_nntp_tls_enabled | bool
+
+- name: Write the certificate of this node
+  ansible.builtin.copy:
+    content: "{{ ome_tls_cert }}"
+    dest: "{{ ome_nntp_tls_dir }}/own.crt"
+    owner: root
+    group: root
+    mode: "0644"
+  when: ome_nntp_tls_enabled | bool
+  register: ome_tls_own_cert
+
+- name: Write the private key of this node
+  ansible.builtin.copy:
+    content: "{{ ome_tls_key }}"
+    dest: "{{ ome_nntp_tls_dir }}/own.key"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: ome_nntp_tls_enabled | bool
+  register: ome_tls_own_key
+
+- name: Write the pinned certificate of each peer
+  # peers/<peer name>.crt: the sidecar accepts only this certificate from that peer.
+  ansible.builtin.copy:
+    content: "{{ hostvars[item]['ome_tls_cert'] }}"
+    dest: "{{ ome_nntp_tls_dir }}/peers/{{ hostvars[item]['ome_hostname'] | default(item) }}.crt"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ groups['ome_nodes'] | difference([inventory_hostname]) }}"
+  when: ome_nntp_tls_enabled | bool
+  register: ome_tls_peer_certs
 
 - name: Remove the old API environment file
   # Remove the unused API.env file; the API reads config.json
@@ -130,7 +194,12 @@
     # Watchtower handles later updates.
     pull: policy
     # API and NNTP read config.json only at start (recreate them when changed)
-    recreate: "{{ 'always' if (ome_nntp_config.changed) else 'auto' }}"
+    # The sidecar reads its certificates only at start too.
+    recreate: >-
+      {{ 'always' if (ome_nntp_config.changed
+                      or ome_tls_own_cert is changed
+                      or ome_tls_own_key is changed
+                      or ome_tls_peer_certs is changed) else 'auto' }}
     remove_orphans: true
   register: ome_stack
 
@@ -139,10 +208,16 @@
   ansible.builtin.command:
     cmd: >-
       docker compose -f {{ ome_base_dir }}/compose.yml exec -T nntp-server
-      sh -c "/usr/local/bin/wait_for_tcp.sh 119 20 && /usr/local/bin/preseed.sh"
+      sh -c "/usr/local/bin/wait_for_tcp.sh 119 20 && {{ ome_preseed_wait_tls }}/usr/local/bin/preseed.sh"
   when:
     - ome_nntp_peers | length > 0
     - ome_stack.changed or ome_nntp_config.changed
+  vars:
+    # With TLS, preseed.sh reaches the peers through the sidecar (127.0.2.N:11901): wait
+    # until it listens as well.
+    ome_preseed_wait_tls: >-
+      {{ 'for i in $(seq 30); do nc -z 127.0.2.1 11901 && break; sleep 1; done; '
+         if ome_nntp_tls_enabled | bool else '' }}
   register: ome_preseed
   changed_when: ome_preseed.rc == 0
   failed_when: false

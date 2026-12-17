@@ -23,11 +23,14 @@ table inet ome_nntp {
         # Before Docker (priority 0) and firewalld (priority +10).
         type filter hook forward priority filter - 5; policy accept;
 
-        # Traffic from a published port (DNAT) to NNTP (port 119 in the container).
-        ct status dnat tcp dport 119 ip saddr != @peers reject with tcp reset
+{% set nntp_ports = '{ 119, ' ~ ome_nntp_tls_port ~ ' }' if ome_nntp_tls_enabled | bool else '119' %}
+        # Traffic from a published port (DNAT) to NNTP (port 119 in the container), or to
+        # the TLS sidecar when TLS between peers is on. The sidecar also refuses a node
+        # without a pinned certificate; this keeps the port closed to everyone else.
+        ct status dnat tcp dport {{ nntp_ports }} ip saddr != @peers reject with tcp reset
 
         # IPv6: no peers use IPv6, so refuse it all. ("nft list" hides the
         # IPv6 check of this rule, but it is there.)
-        ct status dnat tcp dport 119 meta nfproto ipv6 reject with tcp reset
+        ct status dnat tcp dport {{ nntp_ports }} meta nfproto ipv6 reject with tcp reset
     }
 }

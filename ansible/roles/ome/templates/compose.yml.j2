@@ -12,6 +12,8 @@
 #   the frontend's nginx proxies /api/ to.
 # - NNTP is published on the host only when the node has peers (see nntp-server).
 # - Watchtower updates NNTP, API and frontend when a new image is published.
+# - With ome_nntp_tls_enabled: a TLS sidecar (nntp-tls) carries NNTP between the peers,
+#   and only its port is published (see "TLS between peers" in docs/runbook.md).
 
 name: ome
 
@@ -29,11 +31,22 @@ services:
       - nntp-db:/var/lib/news
       - nntp-spool:/var/spool/news
     labels:
-      com.centurylinklabs.watchtower.enable: "true"
+      com.centurylinklabs.watchtower.enable: "{{ ome_nntp_watchtower | bool | lower }}"
     networks:
       ome_net:
         ipv4_address: 172.21.0.2
-{% if ome_nntp_peers | length > 0 %}
+{% if ome_nntp_peers | length > 0 and ome_nntp_tls_enabled | bool %}
+    # TLS: only the port of the sidecar is published (the sidecar shares this network), so a
+    # peer cannot reach innd without TLS. Only on IPv4, for the nftables table ome_nntp.
+    ports:
+      - "0.0.0.0:{{ ome_nntp_tls_port }}:{{ ome_nntp_tls_port }}"
+    # The peers are reached by name (the name in their certificate). The sidecar uses the
+    # network, and so these entries, of this container.
+    extra_hosts:
+{% for peer in ome_nntp_peers %}
+      - "{{ peer.dns_name }}:{{ peer.incoming_ip }}"
+{% endfor %}
+{% elif ome_nntp_peers | length > 0 %}
     # Published only when this node has peers, and only on IPv4: on IPv6,
     # docker-proxy would pass the traffic on without DNAT, so the nftables
     # table ome_nntp (role ome, ome-nntp-peers.nft) could not filter it.
@@ -44,6 +57,28 @@ services:
     # No peers, so don't publish the NNTP port on the host.
 {% endif %}
 
+{% if ome_nntp_tls_enabled | bool %}
+  nntp-tls:
+    image: {{ ome_stunnel_image }}
+    pull_policy: missing
+    # Needed for the watchdog of the sidecar: when Docker restarts nntp-server by itself,
+    # Compose does not restart this container, and it would stay in the old network. The
+    # watchdog then exits, and this policy starts it in the new one.
+    restart: unless-stopped
+    # The network of the NNTP container: the sidecar reaches innd on 127.0.0.1.
+    network_mode: service:nntp-server
+    depends_on:
+      nntp-server:
+        condition: service_healthy
+        restart: true
+    secrets:
+      - ome_config
+    volumes:
+      - {{ ome_nntp_tls_dir }}:/certs:ro
+    labels:
+      com.centurylinklabs.watchtower.enable: "{{ ome_stunnel_watchtower | bool | lower }}"
+
+{% endif %}
   fastapi-server:
     image: {{ ome_api_image }}
     pull_policy: missing
