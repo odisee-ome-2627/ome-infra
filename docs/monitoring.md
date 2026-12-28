@@ -46,12 +46,15 @@ flowchart LR
 |---|---|---|---|
 | dev – frontend | HTTP | `http://10.129.80.46/imls/` | 200 |
 | dev – API | HTTP | `http://10.129.80.46/api/list` | 200 |
-| staging – frontend | HTTP | `http://10.129.80.47/imls/` | 200 |
-| staging – API | HTTP | `http://10.129.80.47/api/list` | 200 |
-| production – frontend | HTTP | `http://10.129.80.54/imls/` | 200 |
-| production – API | HTTP | `http://10.129.80.54/api/list` | 200 |
-| staging-2 – frontend | HTTP | `http://10.129.80.64/imls/` | 200 |
-| staging-2 – API | HTTP | `http://10.129.80.64/api/list` | 200 |
+| staging – frontend | HTTP | `https://10.129.80.47/imls/` | 200 |
+| staging – API | HTTP | `https://10.129.80.47/api/list` | 200 |
+| production – frontend | HTTP | `https://10.129.80.54/imls/` | 200 |
+| production – API | HTTP | `https://10.129.80.54/api/list` | 200 |
+| staging-2 – frontend | HTTP | `https://10.129.80.64/imls/` | 200 |
+| staging-2 – API | HTTP | `https://10.129.80.64/api/list` | 200 |
+
+For the `https://` monitors, enable **Ignore TLS/SSL errors for HTTPS websites** in Uptime Kuma: the
+certificates come from our own certificate authority (ADR 0011).
 
 The API check uses `/api/list`: it returns the newsgroups from the NNTP server, so one
 check proves the whole chain nginx → FastAPI → NNTP works. A 502 means the API is down;

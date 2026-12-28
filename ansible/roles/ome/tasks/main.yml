@@ -74,6 +74,7 @@
     permanent: true
     immediate: true
     state: enabled
+  when: not ome_frontend_local_only | bool
 
 - name: Write the nftables table that limits NNTP to the peers
   ansible.builtin.template:

@@ -1,0 +1,18 @@
+---
+# Defaults for the `https_proxy` role: Caddy in front of the website, so browsers use HTTPS.
+# Switch it on per environment with `https_proxy_enabled: true` in
+# inventories/<env>/group_vars/all/vars.yml. The role `ome` reads the same variable and then
+# publishes the frontend on 127.0.0.1 only, so nobody can go around the proxy.
+https_proxy_enabled: false
+
+https_proxy_base_dir: /opt/https-proxy
+https_proxy_image: caddy:2.11.9
+
+# The frontend of the role `ome`, on this host.
+https_proxy_upstream: "127.0.0.1:{{ ome_frontend_port }}"
+
+# The names and addresses in the certificate. Our servers have no DNS name, so people use
+# the IP address.
+https_proxy_hosts:
+  - "{{ ansible_host }}"
+  - "{{ inventory_hostname }}"

@@ -1,0 +1,9 @@
+---
+# One switch, https_proxy_enabled: on starts Caddy, off stops it again (no manual step).
+- name: Switch the HTTPS proxy on
+  ansible.builtin.include_tasks: on.yml
+  when: https_proxy_enabled | bool
+
+- name: Switch the HTTPS proxy off
+  ansible.builtin.include_tasks: off.yml
+  when: not https_proxy_enabled | bool

@@ -1,0 +1,71 @@
+---
+- name: Create the directory of the HTTPS proxy
+  ansible.builtin.file:
+    path: "{{ https_proxy_base_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create the data directory (holds the private key of the certificate authority)
+  ansible.builtin.file:
+    path: "{{ https_proxy_base_dir }}/data"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Render the Caddyfile
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: "{{ https_proxy_base_dir }}/Caddyfile"
+    owner: root
+    group: root
+    mode: "0644"
+  register: https_proxy_caddyfile
+
+- name: Render the compose file of the HTTPS proxy
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ https_proxy_base_dir }}/compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Allow HTTP (only for the redirect) and HTTPS through the firewall
+  ansible.posix.firewalld:
+    service: "{{ item }}"
+    permanent: true
+    immediate: true
+    state: enabled
+  loop:
+    - http
+    - https
+  tags: https_proxy_firewall
+
+- name: Start the HTTPS proxy
+  community.docker.docker_compose_v2:
+    project_src: "{{ https_proxy_base_dir }}"
+    files:
+      - compose.yml
+    state: present
+    pull: missing
+    # Caddy reads the Caddyfile only at start.
+    recreate: "{{ 'always' if https_proxy_caddyfile is changed else 'auto' }}"
+    remove_orphans: true
+
+- name: Wait until the website answers over HTTPS with a valid certificate
+  ansible.builtin.uri:
+    url: "https://{{ https_proxy_hosts | first }}/imls/"
+    ca_path: "{{ https_proxy_base_dir }}/data/caddy/pki/authorities/local/root.crt"
+    status_code: 200
+  register: https_proxy_check
+  until: https_proxy_check.status == 200
+  retries: 12
+  delay: 5
+
+- name: Check that HTTP only redirects to HTTPS
+  ansible.builtin.uri:
+    url: "http://{{ https_proxy_hosts | first }}/imls/"
+    follow_redirects: none
+    status_code: 301
