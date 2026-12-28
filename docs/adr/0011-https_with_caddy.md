@@ -42,4 +42,8 @@ them the normal way.
 - A browser without the root certificate shows a warning.
 - `/opt/https-proxy/data` holds the private key of the certificate authority (root only). If it is
   lost, Caddy makes a new authority and everyone must trust the new root certificate.
+- Caddy's root has no name constraints: it may sign a certificate for any website. Whoever takes
+  its key from a server could intercept the traffic of every browser that trusts the root. So the
+  runbook trusts it only in a separate Firefox profile, never in the store of the operating system.
+  Later: a root that may only sign for our addresses (name constraints).
 - Not covered: dev, and the dashboard of Uptime Kuma (port 3001), are still plain HTTP.

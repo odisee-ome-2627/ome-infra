@@ -5,10 +5,13 @@
   roles:
     - common
     - docker
+    # Switched off: stop Caddy before ome needs port 80 for the website again.
+    - role: https_proxy
+      when: not (https_proxy_enabled | default(false) | bool)
     - ome
-    # After ome: that role first moves the frontend away from port 80.
+    # Switched on: after ome, which first moves the website away from port 80.
     - role: https_proxy
       when: https_proxy_enabled | default(false) | bool
-  
+
 - name: Configure monitoring
   ansible.builtin.import_playbook: monitoring.yml

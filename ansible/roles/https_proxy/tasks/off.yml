@@ -1,0 +1,25 @@
+---
+# Stops Caddy on a server where it ran before, so the role ome can publish the website on
+# port 80 again. The data directory stays: switched on again, Caddy keeps the same certificate
+# authority, so browsers keep trusting it.
+- name: Check whether the HTTPS proxy was installed on this server
+  ansible.builtin.stat:
+    path: "{{ https_proxy_base_dir }}/compose.yml"
+  register: https_proxy_compose
+
+- name: Stop the HTTPS proxy, which holds ports 80 and 443
+  community.docker.docker_compose_v2:
+    project_src: "{{ https_proxy_base_dir }}"
+    files:
+      - compose.yml
+    state: absent
+  when: https_proxy_compose.stat.exists
+
+- name: Close HTTPS in the firewall (HTTP stays open for the website)
+  ansible.posix.firewalld:
+    service: https
+    permanent: true
+    immediate: true
+    state: disabled
+  when: https_proxy_compose.stat.exists
+  tags: https_proxy_firewall

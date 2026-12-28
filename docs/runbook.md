@@ -540,8 +540,17 @@ The role `https_proxy` puts Caddy in front of the website (ADR 0011).
    ssh ansible@<server-ip> 'sudo cat /opt/https-proxy/data/caddy/pki/authorities/local/root.crt' > <node-name>.crt
    ```
 
-   Add it in your browser or operating system as a trusted root certificate. On Windows: open the
-   file, **Install Certificate**, and choose the store **Trusted Root Certification Authorities**.
+   Trust it **only in a separate Firefox profile for OME**, never in the store of Windows or macOS.
+   Caddy's root may sign a certificate for any website, not only for our servers. Whoever takes its
+   key from a server could then read the traffic of every browser that trusts it (ADR 0011). A
+   Firefox profile has its own list of trusted roots, so only that profile is at risk:
+
+   1. Open `about:profiles` in Firefox, **Create a New Profile**, name it `ome`, and launch it.
+   2. In that profile: **Settings → Privacy & Security → Certificates → View Certificates →
+      Authorities → Import**, choose `<node-name>.crt`, and tick **Trust this CA to identify
+      websites**.
+   3. Use this profile only for the OME servers.
+
    Never copy `root.key`: with that key, someone can make certificates that you trust.
 
 3. **Check:**
@@ -552,12 +561,9 @@ The role `https_proxy` puts Caddy in front of the website (ADR 0011).
    curl -I http://<server-ip>:8080/imls/                         # fails: only open on the server itself
    ```
 
-**Switch it off:** stop Caddy first, because it uses port 80. Then set the variable to `false` and
-run `site.yml`:
-
-```bash
-sudo docker compose -f /opt/https-proxy/compose.yml down
-```
+**Switch it off:** set the variable to `false` and run `site.yml`. The role stops Caddy and closes
+443 before the role `ome` puts the website back on port 80. The certificate authority stays in
+`/opt/https-proxy/data`, so switching on again keeps the same root.
 
 ---
 
