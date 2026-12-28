@@ -38,6 +38,13 @@ tofu apply
 
 A second `tofu plan` must show `No changes`.
 
+## DNS name
+
+The node's name is `ome-odisee.duckdns.org` (DuckDNS, free). It points at the output `public_ip`
+(`tofu output public_ip`). The address is fixed, so the record was set once by hand; no updater runs.
+The DuckDNS account and its token belong to the team's OME infra mailbox (admin: Mattis) and are
+never in Git.
+
 ## Log in on the VM
 
 SSH is only open to Google's Identity-Aware Proxy (IAP), never to the internet. You log in with your
