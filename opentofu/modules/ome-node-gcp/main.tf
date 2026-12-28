@@ -7,6 +7,13 @@ resource "google_project_service" "compute" {
   disable_on_destroy = false
 }
 
+# Identity-Aware Proxy: the only way in for SSH (gcloud compute ssh --tunnel-through-iap).
+resource "google_project_service" "iap" {
+  project            = var.project_id
+  service            = "iap.googleapis.com"
+  disable_on_destroy = false
+}
+
 # An own network instead of "default", whose rules allow SSH and RDP from anywhere.
 # A new network starts closed: only the firewall rules below let traffic in.
 resource "google_compute_network" "node" {
@@ -73,6 +80,17 @@ resource "google_compute_instance" "node" {
 
   # Changing the machine type needs a stop; allow OpenTofu to do it.
   allow_stopping_for_update = true
+
+  # The node's data (Docker volumes) is on the boot disk, so the VM must not be deleted by
+  # mistake: Google refuses the delete, and OpenTofu refuses a plan that would destroy it.
+  # To really delete it: set deletion_protection to false and remove prevent_destroy first.
+  deletion_protection = true
+
+  lifecycle {
+    prevent_destroy = true
+    # A newer Debian 13 image in the family is not a reason to rebuild the VM.
+    ignore_changes = [boot_disk[0].initialize_params[0].image]
+  }
 }
 
 # NNTP only from the peers. On the VM, the node's own nftables rules (ome_nntp) check
