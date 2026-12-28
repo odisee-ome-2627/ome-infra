@@ -21,6 +21,7 @@ Monitoring: Uptime Kuma on http://10.129.80.47:3001/, alerts in Discord `#ome-al
 
 | Path | Purpose |
 |---|---|
+| `opentofu/` | Our nodes in a public cloud (`ome-prod-1` on Google Cloud), see [its README](opentofu/README.md) |
 | `cloud-init/bootstrap.yml` | First boot of a new VM: key-only `ansible` user with sudo |
 | `ansible/playbooks/site.yml` | Configures every server (roles `common`, `docker`, `ome`) and monitoring |
 | `ansible/playbooks/monitoring.yml` | Uptime Kuma only (role `monitoring`, on staging) |

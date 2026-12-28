@@ -1,0 +1,17 @@
+# Providers downloaded by tofu init
+.terraform/
+
+# The state lists every resource with its addresses and IDs, and can hold secrets.
+# Local for now; later in a Cloud Storage bucket.
+*.tfstate
+*.tfstate.*
+
+# Plans saved with tofu plan -out.
+*.tfplan
+
+# Variable files: values such as the billing account belong here, not in Git.
+*.tfvars
+*.auto.tfvars
+
+# Written by OpenTofu when it crashes; can hold values from the configuration.
+crash.log

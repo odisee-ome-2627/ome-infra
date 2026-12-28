@@ -1,0 +1,32 @@
+# Checks the OpenTofu code on every PR that touches it. No cloud account is needed:
+# fmt checks the layout, validate checks the code without reading or changing anything.
+name: opentofu
+
+on:
+  pull_request:
+    paths: ["opentofu/**", ".github/workflows/opentofu.yml"]
+  push:
+    branches: [main]
+    paths: ["opentofu/**", ".github/workflows/opentofu.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+      - name: Layout
+        run: tofu fmt -check -recursive -diff opentofu
+      - name: Validate production (and the module it uses)
+        working-directory: opentofu/production
+        run: |
+          tofu init -backend=false -input=false
+          tofu validate
