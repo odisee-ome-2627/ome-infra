@@ -37,7 +37,7 @@ FastAPI runs one Uvicorn worker today. More workers use more CPU cores:
 command: ["uv", "run", "--env-file=.env", "fastapi", "run", "--workers=4", ...]
 ```
 
-This is a change in `roles/ome/templates/compose.yml.j2` and one playbook run.
+This is a change in `deploy/compose.yaml` of the product (every node gets it), and one playbook run.
 (Several API containers on one VM would also work, but the upstream compose file gives each
 service a fixed IP address, so workers are the simpler first step.)
 

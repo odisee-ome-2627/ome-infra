@@ -1,6 +1,6 @@
 # Runbook
 
-Last updated: 10-11-2026
+Last updated: 30-12-2026
 
 How to set up, run and test OME nodes with this repository, **on your own servers**. Each chapter
 is one task: follow it from top to bottom.
@@ -143,7 +143,8 @@ other organisations once you agree to peer with them.
 
 ## 3. Add a server
 
-The result is a node with the full OME stack (NNTP, API, frontend, Watchtower). If the
+The result is a node with the full OME stack (NNTP, TLS for the peers, API, node database,
+frontend; Watchtower on dev). If the
 environment has more than one node, the nodes peer with each other automatically (chapter 4).
 
 ### 3.1 Create the server
@@ -211,33 +212,30 @@ The first login can be set up in two ways:
    ```
 
    Expect `"ping": "pong"`: Ansible can log in and run Python (not a network ping).
-4. **Configure the server.** The first run can take several minutes and may reboot the VM once
-   (kernel modules for Docker, ADR 0007). `--limit` leaves the other nodes alone:
-
-   ```bash
-   ansible-playbook -i inventories/<env> playbooks/site.yml --limit <node-name>
-   ansible-playbook -i inventories/<env> playbooks/site.yml --limit <node-name>
-   ```
-
-   The second run must report `changed=0`.
-5. **Update the other nodes**, so they get the new node as a peer:
+4. **Configure the environment.** Run it for **all** nodes of the environment, without `--limit`:
+   every node needs the TLS certificates of the others, so the role `ome` stops when a node is
+   missing from the run. The first run can take several minutes and may reboot a new VM once
+   (kernel modules for Docker, ADR 0007):
 
    ```bash
    ansible-playbook -i inventories/<env> playbooks/site.yml
+   ansible-playbook -i inventories/<env> playbooks/site.yml
    ```
 
-6. **Check the node:**
+   The second run must report `changed=0`.
+5. **Check the node:**
 
    ```bash
-   ssh ansible@<server-ip> 'sudo docker compose -f /opt/ome/compose.yml ps'
+   ssh ansible@<server-ip> 'cd /opt/ome && sudo docker compose ps'
    curl -I http://<server-ip>/imls/
    ```
 
-   Expect four containers `Up` and `HTTP/1.1 200 OK`. In a browser, the frontend is at
+   Expect six containers `Up` (`nntp-server` and `ome-db` also `healthy`) and `HTTP/1.1 200 OK`.
+   In a browser, the frontend is at
    `http://<server-ip>/imls/`, on port 80 (`ome_frontend_port`). Port 4000 in the README of the
    application is only for local development. With `https_proxy_enabled` (chapter 9.1) the address
    is `https://<server-ip>/imls/`, and `curl -I http://...` shows `301 Moved Permanently`.
-7. **Create the newsgroups** the node must carry (chapter 4.4) and **test peering** (chapter 5).
+6. **Create the newsgroups** the node must carry (chapter 4.4) and **test peering** (chapter 5).
 
 The API and frontend images for the environment must exist in your registry (`ome_registry`) first.
 
@@ -247,27 +245,34 @@ The API and frontend images for the environment must exist in your registry (`om
 
 ### 4.1 How it works
 
-Nodes exchange articles over NNTP (port 119). For every node, the role `ome`:
+Nodes exchange articles over NNTP, with TLS between them on port 5119 (the stunnel container
+`nntp-tls` of `deploy/compose.yaml`; INN itself is not published). For every node, the role `ome`:
 
 1. **builds the list of peers** from the inventory: every other host in `ome_nodes`. A node in an
-   environment with one server has no peers, and nothing below is switched on;
+   environment with one server has no peers;
 2. writes that list into `config.json`; at start the NNTP container turns it into the INN
    configuration (`innfeed.conf`: where to send articles, `incoming.conf`: whom to accept them from);
-3. **publishes port 119** on the IPv4 addresses of the server, only when the node has peers;
-4. **lets only the peers in**, with an own nftables table `inet ome_nntp` (ADR 0010).
+3. **makes the TLS key and certificate** of the node once, on the server, and gives each node the
+   certificates of its peers (`/opt/ome/tls/peers/`). A peer is known by its certificate;
+4. writes the addresses of the peers into `compose.override.yaml` (`extra_hosts`), because the
+   school network has no DNS: each node is called `<host>.ome.internal` in its certificate;
+5. **lets only the peers in** on port 5119, with an own nftables table `inet ome_nntp` (ADR 0010).
 
-Step 4 is needed because Docker forwards published ports past the normal firewalld rules: a
-firewalld rule for port 119 does not work, not even a firewalld policy. The table is loaded at
+Step 5 is needed because Docker forwards published ports past the normal firewalld rules: a
+firewalld rule for the port does not work, not even a firewalld policy. The table is loaded at
 boot by the service `ome-nntp-firewall`, before Docker. If it cannot be loaded, Docker does not
 start (fail closed): a node that is down is better than a node that is open.
 
-If there is another firewall between your nodes (a cloud security group, a router), allow TCP 119
+If there is another firewall between your nodes (a cloud security group, a router), allow TCP 5119
 between the nodes there as well.
 
 ### 4.2 Add or remove a node
 
 Add or remove the server in `inventories/<env>/hosts.yml` and run `site.yml` for the whole
-environment. Every node gets the new list of peers and the new firewall table.
+environment. Every node gets the new list of peers, their certificates and the new firewall table.
+
+A new certificate for a node (it is valid for a year): remove `/opt/ome/tls/own.crt` on that node
+and run `site.yml`. Its peers get the new certificate in the same run.
 
 ### 4.3 Check the firewall of a node
 
@@ -276,35 +281,37 @@ On the node:
 ```bash
 sudo nft list table inet ome_nntp          # the set "peers" holds the IPs of the other nodes
 systemctl status ome-nntp-firewall          # "active (exited)" is good
-sudo ss -tlnp | grep ':119'                 # only 0.0.0.0:119, no [::]:119
+sudo ss -tlnp | grep ':5119'                # only 0.0.0.0:5119, no [::]:5119
 ```
 
 `nft list` does not show the IPv6 check of the second rule, but it is there (ADR 0010).
 
-From a machine that is **not** a peer, port 119 must be refused:
+From a machine that is **not** a peer, the port must be refused:
 
 ```bash
-timeout 5 bash -c 'exec 3<>/dev/tcp/<server-ip>/119; head -n 1 <&3'
+timeout 5 bash -c 'exec 3<>/dev/tcp/<server-ip>/5119' && echo open
 ```
 
-Expect `Connection refused`. From a peer, expect a greeting that ends with `(transit mode)`.
+Expect `Connection refused`. Between peers, the log of the TLS container shows the connections:
+`cd /opt/ome && sudo docker compose logs --since 10m nntp-tls | grep 'TLS connected'`.
 
 Reload the rules after a manual change with `sudo systemctl reload ome-nntp-firewall`.
 Do **not** use `stop` or `restart`: Docker depends on this service and stops or restarts with it.
 
 ### 4.4 Newsgroups
 
-A node only stores articles of newsgroups it knows. A new node has none of the OME groups, and
-NNTP does not create them by itself: create every group on **every** node. For example, for the
-QUBES plugin:
+A node only stores articles of newsgroups it knows. Create a newsgroup on **one** node with
+`ome-newgroup`: it sends a newgroup message, so every peer creates it too, and a node that joins
+later gets it with seeding.
 
 ```bash
-sudo docker compose -f /opt/ome/compose.yml exec -T nntp-server ctlinnd newgroup ome.qubes
-sudo docker compose -f /opt/ome/compose.yml exec -T nntp-server grep '^ome\.' /var/lib/news/active
+cd /opt/ome
+sudo docker compose exec -T nntp-server ome-newgroup ome.example.courses "Courses of Example"
+sudo docker compose exec -T nntp-server grep '^ome\.' /var/lib/news/active
 ```
 
-The newsgroups of each plugin are listed in `server/plugins/<plugin>/README.md` of the application
-repository. The test of chapter 5 creates its own group `ome.test`.
+With the role `dspace`, the role `ome` creates the newsgroup of the library itself. The test of
+chapter 5 creates its own group `ome.test` (with `ctlinnd`, on every node).
 
 ---
 
@@ -368,9 +375,10 @@ Where to look next:
 | Check | Where | Command |
 |---|---|---|
 | Is the sender in the firewall list? | Receiver | `sudo nft list set inet ome_nntp peers` |
-| What did the sender do? | Sender | `sudo docker compose -f /opt/ome/compose.yml exec -T nntp-server sh -c 'grep -F <receiver> /var/log/news/innfeed.log \| grep -v hostChkCxns \| tail -n 20'` |
-| Does the group exist? | Receiver | `sudo docker compose -f /opt/ome/compose.yml exec -T nntp-server grep '^ome\.test ' /var/lib/news/active` |
-| Do all containers run? | Both | `sudo docker compose -f /opt/ome/compose.yml ps` |
+| What did the sender do? | Sender | `cd /opt/ome && sudo docker compose exec -T nntp-server sh -c 'grep -F <receiver> /var/log/news/innfeed.log \| grep -v hostChkCxns \| tail -n 20'` |
+| Did TLS connect? | Both | `cd /opt/ome && sudo docker compose logs --since 10m nntp-tls` |
+| Does the group exist? | Receiver | `cd /opt/ome && sudo docker compose exec -T nntp-server grep '^ome\.test ' /var/lib/news/active` |
+| Do all containers run? | Both | `cd /opt/ome && sudo docker compose ps` |
 | Is there another firewall between the nodes? | Network | Chapter 4.1 |
 
 `grep -F <receiver>` is needed: innfeed logs a lot (debug level 4), and without the filter the last
@@ -421,59 +429,39 @@ Not covered yet: a restart of the **sending** node during the interruption (chap
 
 ## 7. Updates and roll back
 
-**Application updates.** Watchtower runs on every node and checks the registry every five minutes
-(`ome_watchtower_interval`). When a new NNTP, API or frontend image is published under the tag
-your environment follows (`ome_image_tag`, by default the name of the environment), Watchtower
-replaces the container. Nothing is built on the servers.
+A node is the product: `deploy/compose.yaml` and the images of one branch or release. The role
+`ome` downloads the compose file of `ome_compose_ref` and runs the images of `ome_image_tag`.
+Both are the branch of the environment by default (`main` and `dev` for dev, and so on), so a node
+always runs a compose file and images that belong together. Nothing is built on the servers.
 
-NNTP keeps its articles, history and backlog in the volumes `nntp-db` and `nntp-spool`, so a new
-image keeps them. Watchtower gives innd 30 seconds to stop cleanly (`--stop-timeout`, the same as
-`stop_grace_period` in the compose file).
+**dev** follows `main` by itself: Watchtower (the profile `autoupdate` of `compose.yaml`) checks the
+registry every five minutes and replaces a container when its image changed.
 
-Follow Watchtower, or make it check now:
+**staging and production** change only when the role runs: it pulls the images every time
+(`pull: always`), so a run of `site.yml` is how they get a new version. This way we always know
+which version runs where. Run it after a promotion, or pin a release:
 
 ```bash
-ssh ansible@<server-ip> 'sudo docker logs -f --since 10m ome-watchtower-1'
-ssh ansible@<server-ip> 'sudo docker run --rm -v /var/run/docker.sock:/var/run/docker.sock nickfedor/watchtower:1.19.0 --run-once --label-enable --cleanup'
+ansible-playbook -i inventories/<env> playbooks/site.yml -e ome_compose_ref=2026.12.29 -e ome_image_tag=2026.12.29
 ```
 
+NNTP keeps its articles, history and backlog in the volumes `nntp-db` and `nntp-spool`, the node
+database in `ome_pgdata`, so a new image keeps them.
+
 **Infrastructure changes** are applied with `ansible-playbook`. Test them on a test environment
-first. If a new version of the application changes how the images start (Dockerfile, entrypoint),
-update the compose template of the role `ome` before you roll it out.
+first. A change to the node itself (a container, a port, a volume) belongs in `deploy/compose.yaml`
+of the product, never in this repository: only what is special to our hosting goes in
+`compose.override.yaml`.
 
 **Roll back.** A release breaks something: go back to the previous version first, find the cause
-after. There are two ways.
+after.
 
-1. **Revert in Git (the normal way).** On GitHub, open the merged pull request and click **Revert**.
-   Merge the pull request it creates (and promote it, for staging or production). CI publishes a new
-   image, and Watchtower puts it on the servers within about ten minutes. Nothing to do on the servers.
-2. **By hand on the server (emergency only)**, when the environment cannot wait for that. This applies
-   to the API and frontend; every image is also published as `<env>-<sha>`, so a previous version
-   stays available. NNTP works the same way, with `ome-nntp` and `nntp-server`.
-
-   1. Stop Watchtower. Otherwise it sees that the image under the tag of the environment differs
-      from the registry, and puts the broken version back within five minutes:
-
-      ```bash
-      sudo docker compose -f /opt/ome/compose.yml stop watchtower
-      ```
-
-   2. Give a previous image the tag of the environment, and restart only that service (here the
-      API; for the frontend use `ome-frontend` and `imls-react`):
-
-      ```bash
-      sudo docker pull ghcr.io/<org>/ome-api:<env>-<sha>
-      sudo docker tag ghcr.io/<org>/ome-api:<env>-<sha> ghcr.io/<org>/ome-api:<env>
-      sudo docker compose -f /opt/ome/compose.yml up -d --no-deps fastapi-server
-      ```
-
-   3. Revert in Git as in way 1, and wait until the fixed image is published.
-   4. Start Watchtower again, and write a short incident note:
-
-      ```bash
-      sudo docker compose -f /opt/ome/compose.yml up -d watchtower
-      ```
-
+1. **Run the previous release** (staging and production): run `site.yml` with the compose file and
+   images of the release that worked, as above. The volumes stay.
+2. **Revert in Git** (also for dev): on GitHub, open the merged pull request and click **Revert**.
+   Merge the pull request it creates (and promote it). CI publishes new images; dev gets them from
+   Watchtower, staging and production at the next run of `site.yml`.
+3. Write a short incident note (`docs/incidents/`).
 
 ---
 
@@ -482,9 +470,10 @@ after. There are two ways.
 On a node:
 
 ```bash
-sudo docker compose -f /opt/ome/compose.yml ps
-sudo docker compose -f /opt/ome/compose.yml logs --tail 50 <service>
-sudo docker compose -f /opt/ome/compose.yml exec -T nntp-server sh -c 'grep -F <peer> /var/log/news/innfeed.log | grep -v hostChkCxns | tail -n 20'
+cd /opt/ome
+sudo docker compose ps
+sudo docker compose logs --tail 50 <service>
+sudo docker compose exec -T nntp-server sh -c 'grep -F <peer> /var/log/news/innfeed.log | grep -v hostChkCxns | tail -n 20'
 sudo docker events --since 1h --filter type=container --filter type=image
 ```
 
@@ -577,16 +566,18 @@ The role `https_proxy` puts Caddy in front of the website (ADR 0011).
 | The frontend does not answer on port 4000 | On the servers it is on port 80: `http://<server-ip>/imls/` (chapter 3.2). |
 | `Decryption failed` | Wrong Vault password, or a `vault.yml` encrypted with another password (chapter 2). |
 | `nntp-server` keeps `Restarting` after a reboot or a restart of Docker | The image has a clean stop and start since #244. If it still happens, the server runs an older image: pull it again (next row). |
-| NNTP runs an old image, or its image is missing | Pull and recreate it: `sudo docker compose -f /opt/ome/compose.yml pull nntp-server && sudo docker compose -f /opt/ome/compose.yml up -d nntp-server`. The volumes keep the articles. |
+| NNTP runs an old image, or its image is missing | Run `site.yml` (it pulls every time), or by hand: `cd /opt/ome && sudo docker compose pull nntp-server && sudo docker compose up -d nntp-server`. The volumes keep the articles. |
 | `A dependency job for docker.service failed` | The firewall table could not be loaded, so Docker does not start (on purpose). `systemctl status ome-nntp-firewall` and `sudo nft -c -f /etc/nftables/ome-nntp-peers.nft` show the error. Fix it, then start `ome-nntp-firewall` and `docker`. |
 | Peering test fails for one direction | Chapter 5, "Reading the result". |
-| A non-peer still reaches port 119 | `sudo nft list table inet ome_nntp` must exist and `ss -tlnp` must only show `0.0.0.0:119` (chapter 4.3). |
+| A non-peer still reaches port 5119 | `sudo nft list table inet ome_nntp` must exist and `ss -tlnp` must only show `0.0.0.0:5119` (chapter 4.3). |
+| Playbook: `Run the role for all ome_nodes of the environment at once` | Run without `--limit`: every node needs the certificates of the others (chapter 3.2). |
+| Playbook: `port is already allocated` | Another container already has that port on the server: `sudo ss -tlnp`. With `https_proxy_enabled`, the website is on `127.0.0.1:8080`. |
 | Docker: `missing kernel module` | Handled by the role `docker` (one reboot). |
-| Playbook: `compose.yml: ... false schema` | A typo in a key of `compose.yml.j2`. |
-| Playbook: image `... not found` | The image does not exist in your registry under the tag of the environment yet. |
-| API `Restarting`: `Config not found at /run/secrets/ome_config` | The `ome_config` secret is missing in the compose template (ADR 0009). |
-| API calls return 502 | `sudo docker compose -f /opt/ome/compose.yml logs fastapi-server` |
-| Watchtower: `Failed to retrieve image info … No such image` for NNTP | The NNTP container runs an image that no longer exists (it was rebuilt, but the container was not recreated). Run `site.yml`, or recreate it: `sudo docker compose -f /opt/ome/compose.yml up -d --force-recreate --no-deps nntp-server`. |
+| Playbook: `compose.override.yaml: ... false schema` | A typo in a key of `compose.override.yaml.j2`. |
+| Playbook: image `... not found` | The image does not exist in your registry under `ome_image_tag` yet (for staging and production: after a promotion, chapter 7). |
+| Playbook: `compose.yaml` returns 404 | `ome_compose_ref` is a branch or release that does not exist. |
+| API `Restarting`: `Config not found at /run/secrets/ome_config` | `/opt/ome/config.json` is missing: run `site.yml` (ADR 0009). |
+| API calls return 502 | `cd /opt/ome && sudo docker compose logs fastapi-server` |
 
 ---
 
@@ -594,7 +585,8 @@ The role `https_proxy` puts Caddy in front of the website (ADR 0011).
 
 - **The innfeed backlog** stays in memory after a short outage of a peer, and a power cut of the
   sender loses it for that peer (#308).
-- **Newsgroups are not created automatically** on new nodes (chapter 4.4).
+- **Newsgroups** are created by hand with `ome-newgroup` (chapter 4.4), except the newsgroup of a
+  library with the role `dspace`.
 - **INN logs to syslog**, which does not run in the container: `news.notice` stays empty. The
   article log lags behind because innd runs in debug mode (chapter 8).
 - **The peering test** only covers nodes in one inventory, not peering with another organisation.
@@ -613,8 +605,10 @@ Only for the Odisee team. Other organisations use their own values (chapter 2).
 | staging | `ome-staging` (10.129.80.47), `ome-staging-2` (10.129.80.64) | `staging` | `staging` |
 | production | `ome-production` (10.129.80.54) | `production` | `production` |
 
-- **Servers:** school cloud (CloudStack), template Rocky Linux 10, offering `ICT-Linux-Server`,
-  root disk `ICT-Linux-Root` 30 GB, no data disk, Stored User Data **`ome-bootstrap`** (the content
+- **Servers:** school cloud (CloudStack), template Rocky Linux 10, offering `ICT-Linux-Server`
+  (2 CPU, 2 GB); the staging nodes `ICT-Linux-Desktop` (4 CPU, 8 GB) for their DSpace (role
+  `dspace`). Root disk `ICT-Linux-Root` 30 GB, no data disk. The project quota is then full
+  (12 CPU, 20 GB). Stored User Data **`ome-bootstrap`** (the content
   of `cloud-init/bootstrap.yml`; no SSH key pair). Reachable from the
   school network or the VPN. The school can stop VMs at night: check the containers in the morning
   (chapter 10, `Restarting`).
@@ -627,5 +621,7 @@ Only for the Odisee team. Other organisations use their own values (chapter 2).
 - **Monitoring:** Uptime Kuma on `http://10.129.80.47:3001/`, alerts in Discord `#ome-alerts`.
 - **API docs** (not through nginx): `ssh -L 8000:172.21.0.3:8000 ansible@<server-ip>`, then
   `http://localhost:8000/docs`.
-- **Rollback:** revert the pull request on GitHub (chapter 7, way 1). Only in an emergency by hand
-  (way 2), with `ghcr.io/odisee-ome-2627` as registry; write the incident note in `docs/incidents/`.
+- **Rollback:** run the previous release, or revert the pull request on GitHub (chapter 7); write
+  the incident note in `docs/incidents/`.
+- **DSpace on staging** (role `dspace`): ome-staging plays Odisee (`ome.odisee.courses`),
+  ome-staging-2 HoGent (`ome.hogent.courses`). DSpace REST on port 8081.

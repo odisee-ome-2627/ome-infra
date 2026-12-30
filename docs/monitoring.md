@@ -1,6 +1,6 @@
 # Monitoring, logging and notifications
 
-Last updated: 17-10-2026
+Last updated: 30-12-2026
 
 Goal: at any moment it is clear whether each environment is healthy, and problems are
 reported **automatically**, without anyone having to look.
@@ -75,10 +75,11 @@ Limitation: monitors live in Uptime Kuma's database, not in Git.
 ## When an alert arrives
 
 1. Open the monitor in Uptime Kuma: the error shows the status code or timeout.
-2. On the server: `sudo docker compose -f /opt/ome/compose.yml ps` (is a container restarting?)
-3. Read the logs of that container: `sudo docker compose -f /opt/ome/compose.yml logs --tail 50 <service>`
-4. Was there a deploy just before? `sudo docker logs --tail 20 ome-watchtower-1`
-5. Fix forward (PR) or roll back (runbook §4). Write a short incident note in `docs/incidents/`.
+2. On the server: `cd /opt/ome && sudo docker compose ps` (is a container restarting?)
+3. Read the logs of that container: `sudo docker compose logs --tail 50 <service>`
+4. Was there a deploy just before? On dev: `sudo docker logs --tail 20 ome-watchtower-1`; on
+   staging and production: the last run of `site.yml`.
+5. Fix forward (PR) or roll back (runbook chapter 7). Write a short incident note in `docs/incidents/`.
 
 ## Proven in practice
 
@@ -86,10 +87,11 @@ On 16-10-2026 the API on dev stopped after a merge on `main` (fork PR #80). Upti
 reported `dev-api went down` (502) in Discord within a minute; staging and production were
 not affected. See [`incidents/16-10-2026-config-secret.md`](./incidents/16-10-2026_config-secret.md).
 
-## Watchtower (deployments)
+## Watchtower (deployments on dev)
 
-Every server's Watchtower logs each check and each update (`sudo docker logs ome-watchtower-1`).
-A deployment that breaks the application is caught by Uptime Kuma within a minute.
+Only dev has Watchtower: staging and production change only when Ansible runs (runbook chapter 7).
+Watchtower logs each check and each update (`sudo docker logs ome-watchtower-1`). A deployment
+that breaks the application is caught by Uptime Kuma within a minute.
 
 Next step (#100): Watchtower posts every update and error to Discord itself
 (`WATCHTOWER_NOTIFICATION_URL`), with the webhook stored in Ansible Vault and rendered into a
@@ -99,14 +101,14 @@ Next step (#100): Watchtower posts every update and error to Discord itself
 
 | Where | How to read it |
 |---|---|
-| Application containers | `sudo docker compose -f /opt/ome/compose.yml logs -f <service>` |
-| Deployments | `sudo docker logs -f ome-watchtower-1` |
+| Application containers | `cd /opt/ome && sudo docker compose logs -f <service>` |
+| Deployments | dev: `sudo docker logs -f ome-watchtower-1`; staging and production: the output of `site.yml` |
 | Uptime Kuma | web UI, per monitor (history of every check) |
 | System, Docker daemon | `sudo journalctl -u docker` |
 | CI | GitHub → Actions → run → job log |
 
-Uptime Kuma uses the `json-file` driver with rotation (3 × 10 MB). The application
-containers use Docker's default (no size limit); the same rotation for role `ome` is on the backlog.
+Uptime Kuma and the containers of the node use the `json-file` driver with rotation (3 × 10 MB,
+set in `deploy/compose.yaml` of the product).
 
 ## Backlog
 

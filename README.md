@@ -29,7 +29,6 @@ Monitoring: Uptime Kuma on http://10.129.80.47:3001/, alerts in Discord `#ome-al
 | `docs/runbook.md` | Setup, deploy, roll back, troubleshoot |
 | `docs/monitoring.md` | Monitoring, alerts, logging |
 | `docs/scalability.md` | What scaling means for OME |
-| `docs/upstream-findings.md` | Issues found in ISKME's code |
 | `docs/adr/` | Architecture Decision Records |
 | `docs/incidents/` | Incident notes |
 

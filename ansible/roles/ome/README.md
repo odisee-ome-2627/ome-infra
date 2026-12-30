@@ -1,38 +1,31 @@
-Role Name
-=========
+# ome
 
-A brief description of the role goes here.
+Runs an OME node. The node itself is the product: `deploy/compose.yaml` of the OME repository, the
+same file a partner uses with `INSTALL.md`. This role never changes it. It only adds what belongs
+to our hosting and to one node:
 
-Requirements
-------------
+| File in `/opt/ome` | Made by | What |
+|---|---|---|
+| `compose.yaml` | downloaded from the branch or release in `ome_compose_ref` | The node (product) |
+| `compose.override.yaml` | template | Only our hosting: the addresses of the peers (no DNS on the school network) |
+| `.env` | template | Registry, version, ports, Watchtower on dev only |
+| `config.json` | template | Name, peers, NNTP users, CMS plugin (and the `dspace` block with the role `dspace`) |
+| `ome_db_password`, `api_key` | generated once on the server | Secrets: never typed, never in Git |
+| `tls/` | generated once on the server | The key of the node (it never leaves the server), its certificate, and the certificates of its peers |
 
-Any pre-requisites that may not be covered by Ansible itself or the role should be mentioned here. For instance, if the role uses the EC2 module, it may be a good idea to mention in this section that the boto package is required.
+Every other host in `ome_nodes` becomes a peer, over TLS on port 5119. An nftables table
+(`ome_nntp`, ADR 0010) opens that port for the peers only. Staging and production change only when
+this role runs (`pull: always`); dev also has Watchtower.
 
-Role Variables
---------------
+Run it for all nodes of an environment at once (no `--limit`): each node needs the certificates of
+the others.
 
-A description of the settable variables for this role should go here, including any variables that are in defaults/main.yml, vars/main.yml, and any variables that can/should be set via parameters to the role. Any variables that are read from other roles and/or the global scope (ie. hostvars, group vars, etc.) should be mentioned here as well.
-
-Dependencies
-------------
-
-A list of other roles hosted on Galaxy should go here, plus any details in regards to parameters that may need to be set for other roles, or variables that are used from other roles.
-
-Example Playbook
-----------------
-
-Including an example of how to use your role (for instance, with variables passed in as parameters) is always nice for users too:
-
-    - hosts: servers
-      roles:
-         - { role: username.rolename, x: 42 }
-
-License
--------
-
-BSD
-
-Author Information
-------------------
-
-An optional section for the role authors to include contact information, or a website (HTML is not allowed).
+| Variable | Default | What |
+|---|---|---|
+| `ome_env` | required, in `inventories/<env>/group_vars/all/vars.yml` | dev, staging or production |
+| `ome_compose_ref` | the branch of the environment | Where `compose.yaml` comes from: a branch or a release |
+| `ome_image_tag` | the name of the environment | The images: an environment tag, or a release such as `2026.12.29` |
+| `ome_autoupdate` | `true` on dev only | Watchtower |
+| `ome_tls_port` | `5119` | Port of the peers |
+| `ome_hostname` | `<host>.ome.internal` | Name of the node, in its certificate |
+| `vault_ome_nntp_user_password`, `vault_ome_nntp_debug_password` | in `vault.yml` | Passwords of the NNTP users |

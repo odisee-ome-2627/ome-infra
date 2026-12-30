@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  role_name: dspace
+  author: odisee-ome-2627
+  description: A DSpace test repository next to an OME node, for staging (each node plays one library)
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: EL
+      versions:
+        - "10"
+dependencies: []

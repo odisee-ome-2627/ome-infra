@@ -1,6 +1,6 @@
 # Architecture
 
-Last updated: 09-12-2026
+Last updated: 30-12-2026
 
 ## Overview
 
@@ -39,8 +39,8 @@ flowchart LR
 | `publish-images` (GitHub Actions, fork) | Builds the API, frontend and NNTP images, pushes them to GHCR | push to `main`, `staging`, `production` |
 | `promotion-guard` (GitHub Actions, fork) | Only allows `main → staging` and `staging → production` PRs | PR into `staging` / `production` |
 | cloud-init | Creates the `ansible` user on a new VM | first boot only |
-| Ansible (`ome-infra`) | Configures the server: packages, firewall, Docker, config, app, monitoring | when infrastructure changes |
-| Watchtower (on each VM) | Replaces the NNTP, API and frontend containers when a new image appears for its tag | every 5 minutes |
+| Ansible (`ome-infra`) | Configures the server and runs the node: `deploy/compose.yaml` of the product, with the config, certificates and peers of our hosting | when infrastructure changes, and to update staging and production |
+| Watchtower (dev only) | Replaces the containers of dev when a new image appears for `dev` | every 5 minutes |
 | Uptime Kuma (on `ome-staging`) | Checks frontend and API of every environment, alerts in Discord | every 60 seconds |
 
 ## Inside one server
@@ -50,30 +50,35 @@ flowchart TB
   USER[Browser] -->|HTTPS :443| PROXY
 
   subgraph VM["VM (Rocky Linux 10, firewalld, Docker CE)"]
-    subgraph NET["Docker network ome_net 172.21.0.0/24"]
-      FE[imls-react<br/>nginx + React build<br/>172.21.0.4]
-      API[fastapi-server<br/>FastAPI :8000<br/>172.21.0.3]
-      NNTP[nntp-server<br/>INN2 :119<br/>172.21.0.2]
+    subgraph NET["Docker network ome_net 172.21.0.0/24 (deploy/compose.yaml of the product)"]
+      FE[imls-react<br/>nginx + React build]
+      API[fastapi-server<br/>FastAPI :8000]
+      DB[ome-db<br/>PostgreSQL]
+      NNTP[nntp-server<br/>INN2]
+      TLS[nntp-tls<br/>stunnel :5119]
     end
     PROXY[Caddy<br/>not on dev: there the browser<br/>reaches the frontend on :80]
-    WT[watchtower]
-    CFG[/opt/ome/config.json<br/>rendered from Vault, mode 0600/]
-    VOL[(volumes nntp-db, nntp-spool<br/>articles, history, backlog)]
+    CFG[/opt/ome: config.json, secrets, tls/<br/>made by Ansible, readable by root/]
+    VOL[(volumes nntp-db, nntp-spool, ome_pgdata)]
   end
 
+  PEER[Peer nodes] <-->|TLS :5119, peers only<br/>nftables ome_nntp| TLS
+  TLS --- NNTP
   PROXY -->|127.0.0.1:8080| FE
   FE -->|/api/ proxy| API
   API -->|NNTP + auth| NNTP
-  CFG -.->|secret ome_config<br/>/run/secrets/ome_config| API & NNTP
+  API --> DB
+  CFG -.->|secret ome_config| API & NNTP
   NNTP --- VOL
-  WT -.->|updates labelled containers| FE & API & NNTP
-  GHCR[(GHCR)] -.-> WT
+  DB --- VOL
+  GHCR[(GHCR)] -.->|pulled by Ansible;<br/>Watchtower on dev| NET
 ```
 
 At start, each container reads `/run/secrets/ome_config` with its entrypoint script: the API
 renders its `.env`, NNTP renders the INN configuration. No image contains `config.json`
 (ADR 0009). INN keeps its articles, history and backlog in the volumes `nntp-db` and
-`nntp-spool`, so a new image (from Watchtower or Ansible) keeps them.
+`nntp-spool`, the API its saves and subscriptions in `ome_pgdata`, so a new image keeps them.
+On staging, the role `dspace` adds a DSpace test repository next to the node (`/opt/dspace`).
 
 ### Ports
 
@@ -85,7 +90,8 @@ renders its `.env`, NNTP renders the INN configuration. No image contains `confi
 | 8080/tcp | `imls-react`, staging and production | the server itself only (`127.0.0.1`, for Caddy) |
 | 3001/tcp | Uptime Kuma, `ome-staging` only | school network (monitoring dashboard) |
 | 8000/tcp | `fastapi-server` | Docker network only (through nginx `/api/`) |
-| 119/tcp | `nntp-server` | Only the peers, and only on a node with peers (staging). NNTP peering has no authentication, so the nftables table `ome_nntp` lets only the peers through (ADR 0010). On a node without peers it is not published. |
+| 5119/tcp | `nntp-tls` (stunnel, TLS in front of INN) | Only the peers. Each peer is checked by its pinned certificate, and the nftables table `ome_nntp` lets only the peers' addresses through (ADR 0010). INN itself (119) is not published. |
+| 8081/tcp, 4001/tcp | DSpace REST and UI (role `dspace`), staging only | school network (test repository) |
 
 Docker publishes ports with its own firewall rules, bypassing firewalld. That is why the
 firewalld rules only document the intent, and why NNTP needs its own nftables table.
