@@ -2,3 +2,5 @@
 ome_env: staging
 # The website only over HTTPS (role https_proxy, ADR 0011).
 https_proxy_enabled: true
+# A DSpace test repository per node (role dspace): each node plays one library.
+dspace_test_enabled: true

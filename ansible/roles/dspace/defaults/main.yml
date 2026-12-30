@@ -1,0 +1,55 @@
+---
+# Defaults for the `dspace` role: a DSpace test repository next to an OME node.
+#
+# Only for our test environments (staging), never part of a node: a library brings its own CMS.
+# Each node gets its own DSpace, so each node plays one library with its own items, and their
+# cards travel to the other node over peering. The role `ome` then connects the node to this
+# DSpace (config.json: cms_plugin and the dspace block).
+#
+# Switch it on per environment with `dspace_test_enabled: true`, and give each host its library
+# (dspace_site_name, dspace_newsgroup) in inventories/<env>/hosts.yml.
+dspace_test_enabled: false
+
+# --- DSpace ---
+dspace_version: dspace-10.1
+dspace_base_dir: /opt/dspace
+# Our servers have no DNS name: browsers, the node and every item link use the address.
+# The link of an item (dc.identifier.uri) becomes the source_url of its card and never changes,
+# so this must be right before the first seed.
+dspace_host: "{{ ansible_host }}"
+# Not 8080: with the role https_proxy the website of the node is on 127.0.0.1:8080.
+dspace_rest_port: 8081
+dspace_ui_port: 4001
+dspace_server_url: "http://{{ dspace_host }}:{{ dspace_rest_port }}/server"
+dspace_ui_url: "http://{{ dspace_host }}:{{ dspace_ui_port }}"
+# The DSpace network: DSpace trusts the proxy headers from here (the UI server).
+dspace_subnet: 172.22.0.0/24
+dspace_trusted_proxies: 172.22.0
+
+# The DSpace UI with the OME page (cms/dspace), published by CI as ome-dspace-ui.
+# Off until that image exists in the registry: the repository works without its UI.
+dspace_ui_enabled: false
+dspace_ui_image: "{{ ome_registry }}/ome-dspace-ui:{{ ome_image_tag }}"
+# The OME frontend that the /ome page of DSpace loads: this node, through Caddy.
+dspace_ome_js_url: "https://{{ ansible_host }}/imls/ome.js"
+
+# --- The library this node plays ---
+dspace_site_name: "Test library ({{ inventory_hostname }})"
+dspace_newsgroup: "ome.test.{{ inventory_hostname | lower | replace('-', '') }}"
+dspace_librarian_contact: "librarian@{{ inventory_hostname | lower }}.ome.internal"
+dspace_community: OME test
+dspace_collection: Course material
+
+# --- Accounts ---
+# The passwords are generated on the server: nobody types them, and none is in Git or the vault.
+# Read the admin password on the server: sudo cat /opt/dspace/secrets/admin_password
+dspace_admin_email: "admin@{{ inventory_hostname | lower }}.ome.internal"
+# OME saves cards into DSpace with this account, never with the admin.
+dspace_deposit_email: "deposit@{{ inventory_hostname | lower }}.ome.internal"
+
+# --- Setup scripts (scripts/ of the OME repository) ---
+# dspace_bootstrap.py needs --skip-admin, so a ref that has it.
+dspace_scripts_ref: "{{ ome_compose_ref }}"
+dspace_scripts_url: "https://raw.githubusercontent.com/{{ ome_repository }}/{{ dspace_scripts_ref }}"
+# The scripts run in a throwaway container with uv, on the DSpace network.
+dspace_uv_image: ghcr.io/astral-sh/uv:python3.13-bookworm-slim

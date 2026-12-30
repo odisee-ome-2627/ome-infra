@@ -1,0 +1,161 @@
+---
+# A DSpace test repository next to the OME node (see defaults/main.yml).
+
+- name: Create the folders of the DSpace test repository
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ dspace_base_dir }}", mode: "0755" }
+    - { path: "{{ dspace_base_dir }}/secrets", mode: "0700" }
+    - { path: "{{ dspace_base_dir }}/scripts", mode: "0755" }
+    - { path: "{{ dspace_base_dir }}/seed/open", mode: "0755" }
+
+- name: Make the passwords of DSpace once
+  # Generated on the server, like the secrets of the node: never typed, never in Git or the vault.
+  # They never change, because the database and the accounts keep the first ones.
+  ansible.builtin.shell:
+    cmd: umask 077 && openssl rand -hex 24 > {{ item }}
+    chdir: "{{ dspace_base_dir }}/secrets"
+    creates: "{{ dspace_base_dir }}/secrets/{{ item }}"
+  loop: [db_password, admin_password, deposit_password]
+
+- name: Read the passwords of DSpace
+  ansible.builtin.slurp:
+    src: "{{ dspace_base_dir }}/secrets/{{ item }}"
+  loop: [db_password, admin_password, deposit_password]
+  register: dspace_secret_files
+  no_log: true
+
+- name: Keep the passwords for the next tasks and for config.json of the node
+  ansible.builtin.set_fact:
+    dspace_db_password: "{{ dspace_secret_files.results[0].content | b64decode | trim }}"
+    dspace_admin_password: "{{ dspace_secret_files.results[1].content | b64decode | trim }}"
+    dspace_deposit_password: "{{ dspace_secret_files.results[2].content | b64decode | trim }}"
+  no_log: true
+
+- name: Render the compose file of the DSpace test repository
+  ansible.builtin.template:
+    src: compose.yaml.j2
+    dest: "{{ dspace_base_dir }}/compose.yaml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Render the settings of DSpace (.env, holds the database password)
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ dspace_base_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Allow the ports of DSpace through the firewall
+  # The REST API: the browser (DSpace UI, login for saving) and the node. The UI: browsers.
+  ansible.posix.firewalld:
+    port: "{{ item }}/tcp"
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ [dspace_rest_port] + ([dspace_ui_port] if dspace_ui_enabled | bool else []) }}"
+
+- name: Start the DSpace test repository
+  community.docker.docker_compose_v2:
+    project_src: "{{ dspace_base_dir }}"
+    state: present
+    pull: always
+    remove_orphans: true
+    wait: true
+    # The first start migrates the database and takes a few minutes.
+    wait_timeout: 900
+
+- name: Make the admin of DSpace once
+  # The first admin can only be made inside the container (dspace_bootstrap.py --skip-admin).
+  # Before the first login: DSpace caches a failed login. The password goes in by name through
+  # the environment, so it is not on the command line of the host.
+  ansible.builtin.shell:
+    cmd: >-
+      docker compose exec -T -e DSPACE_ADMIN_PASSWORD dspace sh -c
+      '/dspace/bin/dspace create-administrator -e "$1" -f Admin -l OME -p "$DSPACE_ADMIN_PASSWORD" -c en'
+      create-administrator {{ dspace_admin_email | quote }}
+      && touch secrets/admin_created
+    chdir: "{{ dspace_base_dir }}"
+    creates: "{{ dspace_base_dir }}/secrets/admin_created"
+  environment:
+    DSPACE_ADMIN_PASSWORD: "{{ dspace_admin_password }}"
+  no_log: true
+
+- name: Download the setup scripts and the open test items of the OME repository
+  ansible.builtin.get_url:
+    url: "{{ dspace_scripts_url }}/{{ item }}"
+    dest: "{{ dspace_base_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+    force: true
+  loop:
+    - scripts/dspace_bootstrap.py
+    - scripts/seed_dspace.py
+    - seed/open/manifest.json
+    - seed/open/ome-test-document.pdf
+
+- name: Make the collection and the deposit account
+  # Safe to run again: it only creates what is missing, and it prints the collection that
+  # config.json of the node needs. So it runs every time and changes nothing the second time.
+  ansible.builtin.shell:
+    cmd: >-
+      docker run --rm --network dspace_net
+      -e DSPACE_ADMIN_EMAIL -e DSPACE_ADMIN_PASSWORD -e DSPACE_DEPOSIT_EMAIL -e DSPACE_DEPOSIT_PASSWORD
+      -v {{ dspace_base_dir }}/scripts:/work/scripts:ro
+      {{ dspace_uv_image }}
+      uv run --quiet /work/scripts/dspace_bootstrap.py --skip-admin
+      --url {{ dspace_server_url | quote }}
+      --community {{ dspace_community | quote }} --collection {{ dspace_collection | quote }}
+  environment:
+    DSPACE_ADMIN_EMAIL: "{{ dspace_admin_email }}"
+    DSPACE_ADMIN_PASSWORD: "{{ dspace_admin_password }}"
+    DSPACE_DEPOSIT_EMAIL: "{{ dspace_deposit_email }}"
+    DSPACE_DEPOSIT_PASSWORD: "{{ dspace_deposit_password }}"
+  register: dspace_bootstrap
+  changed_when: false
+  no_log: true
+
+- name: Keep the collection for config.json of the node
+  ansible.builtin.set_fact:
+    dspace_collection_uuid: "{{ dspace_bootstrap.stdout | regex_search('DSPACE_COLLECTION_UUID=(\\S+)', '\\1') | first }}"
+    dspace_collection_handle: "{{ dspace_bootstrap.stdout | regex_search('DSPACE_COLLECTION_HANDLE=(\\S+)', '\\1') | first }}"
+
+- name: Fill the collection with the open test items
+  # Safe to run again: items that are there already are skipped ("0 created").
+  ansible.builtin.shell:
+    cmd: >-
+      docker run --rm --network dspace_net
+      -e DSPACE_ADMIN_EMAIL -e DSPACE_ADMIN_PASSWORD -e DSPACE_COLLECTION_UUID
+      -v {{ dspace_base_dir }}/scripts:/work/scripts:ro
+      -v {{ dspace_base_dir }}/seed:/work/seed:ro
+      {{ dspace_uv_image }}
+      uv run --quiet /work/scripts/seed_dspace.py /work/seed/open --no-oai-import
+      --url {{ dspace_server_url | quote }}
+  environment:
+    DSPACE_ADMIN_EMAIL: "{{ dspace_admin_email }}"
+    DSPACE_ADMIN_PASSWORD: "{{ dspace_admin_password }}"
+    DSPACE_COLLECTION_UUID: "{{ dspace_collection_uuid }}"
+  register: dspace_seed
+  changed_when: dspace_seed.stderr is not search('(?m)^0 created')
+  no_log: true
+
+- name: Show what the seed did
+  ansible.builtin.debug:
+    msg: "{{ dspace_seed.stderr_lines | select('search', 'created|Warning') | list }}"
+
+- name: Let OAI-PMH show the new items
+  # The node reads DSpace through OAI-PMH, which only knows items after this.
+  ansible.builtin.command:
+    cmd: docker compose exec -T dspace /dspace/bin/dspace oai import
+    chdir: "{{ dspace_base_dir }}"
+  when: dspace_seed.changed
+  changed_when: true

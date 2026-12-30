@@ -48,7 +48,10 @@ ome_organization: "Odisee OME team ({{ ome_env }})"
 # The name of the node: in its certificate, and the name its peers connect to. Our servers have
 # no DNS name, so the peers learn the address from compose.override.yaml (extra_hosts).
 ome_hostname: "{{ inventory_hostname | lower }}.ome.internal"
-ome_cms_plugin: server.plugins.qubes.plugin.QubesPlugin
+# With a DSpace test repository (role dspace) the node plays that library.
+ome_cms_plugin: >-
+  {{ 'server.plugins.dspace.plugin.DSpacePlugin' if dspace_test_enabled | default(false) | bool
+  else 'server.plugins.qubes.plugin.QubesPlugin' }}
 
 # NNTP peers. Built in tasks/main.yml from the other hosts in `ome_nodes`:
 # adding a node to hosts.yml makes it a peer of every other node.
@@ -56,6 +59,9 @@ ome_cms_plugin: server.plugins.qubes.plugin.QubesPlugin
 ome_nntp_peers: []
 # name of the peer -> its address, for compose.override.yaml and the firewall.
 ome_peer_ips: {}
+
+# Filled in tasks/main.yml when the node has a DSpace test repository (role dspace).
+ome_dspace_config: {}
 
 ome_nntp_user: ome
 ome_nntp_debug_user: debugreader
