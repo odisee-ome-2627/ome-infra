@@ -1,7 +1,7 @@
 #!/usr/sbin/nft -f
 # {{ ansible_managed }}
 #
-# Only the NNTP peers may reach port 119 of the NNTP container.
+# Only the NNTP peers may reach the TLS port (5119 in the container), as in step 5 of INSTALL.md.
 # Docker forwards published ports with DNAT, and firewalld accepts all DNAT
 # traffic ("ct status dnat accept") before its own policies, so firewalld
 # cannot filter it. This separate table rejects that traffic itself: a reject
@@ -14,8 +14,8 @@ delete table inet ome_nntp
 table inet ome_nntp {
     set peers {
         type ipv4_addr
-{% if ome_nntp_peers | length > 0 %}
-        elements = { {{ ome_nntp_peers | map(attribute='incoming_ip') | join(', ') }} }
+{% if ome_peer_ips | length > 0 %}
+        elements = { {{ ome_peer_ips.values() | join(', ') }} }
 {% endif %}
     }
 
@@ -23,11 +23,11 @@ table inet ome_nntp {
         # Before Docker (priority 0) and firewalld (priority +10).
         type filter hook forward priority filter - 5; policy accept;
 
-        # Traffic from a published port (DNAT) to NNTP (port 119 in the container).
-        ct status dnat tcp dport 119 ip saddr != @peers reject with tcp reset
+        # Traffic from a published port (DNAT) to the TLS port of the node.
+        ct status dnat tcp dport 5119 ip saddr != @peers reject with tcp reset
 
         # IPv6: no peers use IPv6, so refuse it all. ("nft list" hides the
         # IPv6 check of this rule, but it is there.)
-        ct status dnat tcp dport 119 meta nfproto ipv6 reject with tcp reset
+        ct status dnat tcp dport 5119 meta nfproto ipv6 reject with tcp reset
     }
 }

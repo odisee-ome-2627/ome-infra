@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+# Docker Compose reads this file together with compose.yaml (the product, unchanged).
+# Only what belongs to our hosting is here.
+{% if ome_nntp_peers | length > 0 %}
+services:
+  nntp-net:
+    # Our servers have no DNS name: the names of the peers, as in their certificates.
+    # On the network holder, so INN and the TLS container (which share its network) see them.
+    extra_hosts:
+{% for peer in ome_nntp_peers %}
+      - "{{ peer.dns_name }}:{{ ome_peer_ips[peer.name] }}"
+{% endfor %}
+{% else %}
+services: {}
+{% endif %}

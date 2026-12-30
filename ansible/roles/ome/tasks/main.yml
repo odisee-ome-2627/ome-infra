@@ -1,4 +1,7 @@
 ---
+# The node is deploy/compose.yaml of the product, unchanged (see defaults/main.yml). This role
+# writes the files next to it that belong to this node, then starts it.
+
 - name: Check that the environment and its secrets are defined
   ansible.builtin.assert:
     that:
@@ -10,36 +13,53 @@
       encrypted vault.yml for this environment (see docs/runbook.md).
     quiet: true
 
-- name: Pull the three OME images before changing anything
-  # Fails here, before any change on the server, when an image or its tag
-  # is missing in the registry (for example ome-nntp:staging before the
-  # first promotion to staging). The stack starts later from these images;
-  # newer versions stay the job of Watchtower.
-  community.docker.docker_image_pull:
-    name: "{{ item }}"
-    pull: not_present
-  loop:
-    - "{{ ome_nntp_image }}"
-    - "{{ ome_api_image }}"
-    - "{{ ome_frontend_image }}"
+- name: Check that every node of the environment is in this run
+  # Each node gets the certificates of all its peers in this run: with --limit, a peer that is
+  # left out would keep an old certificate, or none.
+  ansible.builtin.assert:
+    that: groups['ome_nodes'] | difference(ansible_play_hosts_all) | length == 0
+    fail_msg: Run the role for all ome_nodes of the environment at once, without --limit.
+    quiet: true
 
-- name: Create the application directory
+- name: Create the folders of the node
   ansible.builtin.file:
-    path: "{{ ome_base_dir }}"
+    path: "{{ item }}"
     state: directory
     owner: root
     group: root
     mode: "0755"
+  loop:
+    - "{{ ome_base_dir }}"
+    - "{{ ome_base_dir }}/tls"
+    - "{{ ome_base_dir }}/tls/peers"
+
+- name: Download compose.yaml of the product
+  # The same file as in INSTALL.md, from the branch (or release) this environment follows.
+  ansible.builtin.get_url:
+    url: "{{ ome_compose_url }}"
+    dest: "{{ ome_base_dir }}/compose.yaml"
+    owner: root
+    group: root
+    mode: "0644"
+    force: true
+  register: ome_compose
+
+- name: Remove the compose file that this role used to make itself
+  ansible.builtin.file:
+    path: "{{ ome_base_dir }}/compose.yml"
+    state: absent
+
+- name: Share the name of this node with the other nodes
+  # Role defaults are not in hostvars of another host; a fact is.
+  ansible.builtin.set_fact:
+    ome_node_hostname: "{{ ome_hostname }}"
 
 - name: Build the NNTP peers from the other nodes in the inventory
+  # Over TLS, a peer is known by its certificate: config.json only needs its name and DNS name.
+  # Its address goes to compose.override.yaml and to the firewall.
   ansible.builtin.set_fact:
-    ome_nntp_peers: "{{ ome_nntp_peers + [ome_peer] }}"
-  vars:
-    ome_peer:
-      name: "{{ hostvars[item]['ome_hostname'] | default(item) }}"
-      dns_name: "{{ hostvars[item]['ansible_host'] }}"
-      port: "{{ ome_nntp_port }}"
-      incoming_ip: "{{ hostvars[item]['ansible_host'] }}"
+    ome_nntp_peers: "{{ ome_nntp_peers + [{'name': item, 'dns_name': hostvars[item]['ome_node_hostname']}] }}"
+    ome_peer_ips: "{{ ome_peer_ips | combine({item: hostvars[item]['ansible_host']}) }}"
   loop: "{{ groups['ome_nodes'] | difference([inventory_hostname]) }}"
 
 - name: Render config.json (mounted as the ome_config secret)
@@ -49,22 +69,67 @@
     owner: root
     group: root
     mode: "0600"
-  register: ome_nntp_config
+  register: ome_config
 
-- name: Remove the old API environment file
-  # Remove the unused API.env file; the API reads config.json
-  ansible.builtin.file:
-    path: "{{ ome_base_dir }}/api.env"
-    state: absent
-
-- name: Render the compose file
+- name: Render the settings of compose.yaml (.env)
   ansible.builtin.template:
-    src: compose.yml.j2
-    dest: "{{ ome_base_dir }}/compose.yml"
+    src: env.j2
+    dest: "{{ ome_base_dir }}/.env"
     owner: root
     group: root
     mode: "0644"
-  register: ome_compose
+  register: ome_env_file
+
+- name: Render compose.override.yaml (only what belongs to our hosting)
+  ansible.builtin.template:
+    src: compose.override.yaml.j2
+    dest: "{{ ome_base_dir }}/compose.override.yaml"
+    owner: root
+    group: root
+    mode: "0644"
+  register: ome_override
+
+- name: Make the secret of the node database once
+  # Generated on the server (INSTALL.md, step 3): nobody types or sees it, and it never changes,
+  # because the database keeps the password it was created with.
+  ansible.builtin.shell:
+    cmd: umask 077 && openssl rand -hex 32 > ome_db_password
+    chdir: "{{ ome_base_dir }}"
+    creates: "{{ ome_base_dir }}/ome_db_password"
+
+- name: Make the key and the certificate of the node once
+  # INSTALL.md, step 4. The key never leaves this server.
+  ansible.builtin.command:
+    cmd: >-
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes
+      -days {{ ome_tls_days }} -keyout tls/own.key -out tls/own.crt
+      -subj "/CN={{ ome_hostname }}" -addext "subjectAltName=DNS:{{ ome_hostname }}"
+    chdir: "{{ ome_base_dir }}"
+    creates: "{{ ome_base_dir }}/tls/own.crt"
+  register: ome_own_cert_made
+
+- name: Let only root read the key of the node
+  ansible.builtin.file:
+    path: "{{ ome_base_dir }}/tls/own.key"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Read the certificate of the node, for its peers
+  ansible.builtin.slurp:
+    src: "{{ ome_base_dir }}/tls/own.crt"
+  register: ome_own_cert
+
+- name: Give each peer's certificate to this node
+  # INSTALL.md, step 8: tls/peers/<name of the peer in config.json>.crt
+  ansible.builtin.copy:
+    content: "{{ hostvars[item]['ome_own_cert']['content'] | b64decode }}"
+    dest: "{{ ome_base_dir }}/tls/peers/{{ item }}.crt"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ ome_nntp_peers | map(attribute='name') | list }}"
+  register: ome_peer_certs
 
 - name: Allow the frontend port through the firewall
   # Docker publishes ports itself (bypassing firewalld); this rule documents
@@ -76,7 +141,7 @@
     state: enabled
   when: not ome_frontend_local_only | bool
 
-- name: Write the nftables table that limits NNTP to the peers
+- name: Write the nftables table that limits the TLS port to the peers
   ansible.builtin.template:
     src: ome-nntp-peers.nft.j2
     dest: /etc/nftables/ome-nntp-peers.nft
@@ -117,36 +182,32 @@
     state: started
     daemon_reload: true
 
-- name: Apply the firewall changes before NNTP is published
+- name: Apply the firewall changes before the TLS port is published
   ansible.builtin.meta: flush_handlers
 
-- name: Start the OME stack
+- name: Start the node
+  # compose.yaml and compose.override.yaml, with the settings in .env. Pull every time: staging
+  # and production have no Watchtower, so a run of this role is how they get a new version.
   community.docker.docker_compose_v2:
     project_src: "{{ ome_base_dir }}"
-    files:
-      - compose.yml
     state: present
     build: never
-    # pull_policy: missing for every image: pulled on a new server, and
-    # Watchtower handles later updates.
-    pull: policy
-    # API and NNTP read config.json only at start (recreate them when changed)
-    recreate: "{{ 'always' if (ome_nntp_config.changed) else 'auto' }}"
+    pull: always
+    # INN, stunnel and the API read config.json and the certificates only at start.
+    recreate: >-
+      {{ 'always' if (ome_config.changed or ome_override.changed or ome_env_file.changed
+      or ome_own_cert_made.changed or ome_peer_certs.changed) else 'auto' }}
     remove_orphans: true
-  register: ome_stack
+    wait: true
+    wait_timeout: 300
 
-- name: Pre-seed newsgroups from the configured peers
-  # Same as upstream's post_start hook. Only useful when peers are set.
-  ansible.builtin.command:
-    cmd: >-
-      docker compose -f {{ ome_base_dir }}/compose.yml exec -T nntp-server
-      sh -c "/usr/local/bin/wait_for_tcp.sh 119 20 && /usr/local/bin/preseed.sh"
-  when:
-    - ome_nntp_peers | length > 0
-    - ome_stack.changed or ome_nntp_config.changed
-  register: ome_preseed
-  changed_when: ome_preseed.rc == 0
-  failed_when: false
+- name: Remove Watchtower where the environment has no automatic updates
+  # compose.yaml knows Watchtower as an optional profile, so Compose leaves a running one alone.
+  # Staging and production change only when this role runs.
+  community.docker.docker_container:
+    name: ome-watchtower-1
+    state: absent
+  when: not ome_autoupdate | bool
 
 - name: Wait until the frontend answers
   ansible.builtin.uri:
@@ -167,13 +228,3 @@
   until: ome_api_check.status not in [502, 503, 504, -1]
   retries: 12
   delay: 5
-
-- name: Remove the old fork checkout
-  # It was only needed to build the NNTP image, now pulled from GHCR, and
-  # it held a copy of config.json with the passwords. Removed only here,
-  # once the new stack answers: until then the old containers still mount
-  # the config.json in it, so a run that fails earlier leaves them able to
-  # start. Remove this task once every node ran this role once.
-  ansible.builtin.file:
-    path: "{{ ome_old_src_dir }}"
-    state: absent

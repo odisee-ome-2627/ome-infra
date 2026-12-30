@@ -1,7 +1,7 @@
 # {{ ansible_managed }}
 [Unit]
-Description=OME: only the NNTP peers may reach port 119 (nftables table ome_nntp)
-# Load the table after firewalld and before Docker publishes port 119,
+Description=OME: only the NNTP peers may reach the TLS port (nftables table ome_nntp)
+# Load the table after firewalld and before Docker publishes the TLS port,
 # so the port is never open without the filter, also not after a reboot.
 After=firewalld.service
 Before=docker.service
