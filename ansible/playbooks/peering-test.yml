@@ -9,7 +9,7 @@
 #   ansible-playbook -i inventories/staging playbooks/peering-test.yml --tags all,store_and_forward
 #
 # When the test fails, the playbook shows innfeed.log of the senders and stops
-# (see tasks/peering-test-show-logs.yml).  
+# (see tasks/peering-test-show-logs.yml).
 
 - name: Post a test article on every node
   hosts: ome_nodes
@@ -17,9 +17,9 @@
   gather_facts: false
   vars: &peering_test_vars # YAML anchor: plays 2 and 3 reuse these vars with *peering_test_vars
     peering_test_group: ome.test
-    # Compose file written by the ome role
-    peering_test_compose_file: /opt/ome/compose.yml
-    peering_test_exec: "docker compose -f {{ peering_test_compose_file }} exec -T nntp-server"
+    # The node of the role ome: compose.yaml, compose.override.yaml and .env in this folder.
+    peering_test_project_dir: /opt/ome
+    peering_test_exec: "docker compose --project-directory {{ peering_test_project_dir }} exec -T nntp-server"
     peering_test_receiver: "{{ groups['ome_nodes'] | last }}"
     # A normal delivery arrives within a few seconds (play 2 succeeds at its first check),
     # so 30 seconds is a safe margin.
@@ -32,7 +32,8 @@
           Peering needs at least 2 nodes, but the inventory has
           {{ groups['ome_nodes'] | length }} in ome_nodes. Nothing to test.
         quiet: true
-      run_once: true
+      # Checks the inventory, which is the same for every host. We never use the strategy free.
+      run_once: true  # noqa: run-once[task]
       tags: [always]
 
     - name: Check whether the test group exists
