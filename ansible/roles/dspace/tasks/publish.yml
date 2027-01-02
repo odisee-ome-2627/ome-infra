@@ -1,0 +1,32 @@
+---
+# Publish the items of the DSpace test repository on the node (only with dspace_publish_enabled).
+# Runs after the role ome: it needs the node with its config.json (api_key, the dspace block).
+#
+# publish_collection.py (OME repository) only posts the items it has not published before. It keeps
+# that list in a file; the file lives on the host (ome_base_dir), because a new API container
+# (an update) starts empty. It is copied into the container before the run and back after it.
+# The API container has a fixed address, so `docker compose run` (a second container) cannot work.
+
+- name: Publish the new items of the DSpace test repository on the node
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      state=/app/dspace_published.json
+      if [ -f dspace_published.json ]; then
+        docker compose cp dspace_published.json "fastapi-server:$state"
+      fi
+      docker compose exec -T fastapi-server uv run --quiet --env-file=.env \
+        python -m server.plugins.dspace.publish_collection \
+        --api-url http://localhost:8000 --state "$state"
+      if docker compose exec -T fastapi-server test -f "$state"; then
+        docker compose cp "fastapi-server:$state" dspace_published.json
+        chmod 600 dspace_published.json
+      fi
+    chdir: "{{ ome_base_dir }}"
+  register: dspace_publish
+  # Only a run that posted something changes the network; "0 item(s) published" changes nothing.
+  changed_when: dspace_publish.stdout is search('(?m)^[1-9][0-9]* item\(s\) published')
+
+- name: Show what the publish did
+  ansible.builtin.debug:
+    msg: "{{ dspace_publish.stdout_lines | select('search', '^(publish|FAILED)|item\\(s\\)') | list }}"

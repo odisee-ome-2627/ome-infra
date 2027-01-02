@@ -40,6 +40,10 @@ dspace_librarian_contact: "librarian@{{ inventory_hostname | lower }}.ome.intern
 dspace_community: OME test
 dspace_collection: Course material
 
+# Publish the items of this DSpace as cards of the node, after the role ome (tasks/publish.yml).
+# Off by default: switch it on per host, for the node whose library has its own test items.
+dspace_publish_enabled: false
+
 # --- Accounts ---
 # The passwords are generated on the server: nobody types them, and none is in Git or the vault.
 # Read the admin password on the server: sudo cat /opt/dspace/secrets/admin_password
