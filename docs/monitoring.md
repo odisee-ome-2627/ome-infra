@@ -23,9 +23,9 @@ flowchart LR
   end
   WT1[Watchtower dev]
   WT3[Watchtower production]
-  UK -->|HTTP every 60 s| D[dev /imls/ + /api/list]
-  UK -->|HTTP every 60 s| S[staging /imls/ + /api/list]
-  UK -->|HTTP every 60 s| P[production /imls/ + /api/list]
+  UK -->|HTTP every 60 s| D[dev /imls/ + /api/imls/v2/explore-oer-exchange/]
+  UK -->|HTTP every 60 s| S[staging /imls/ + /api/imls/v2/explore-oer-exchange/]
+  UK -->|HTTP every 60 s| P[production /imls/ + /api/imls/v2/explore-oer-exchange/]
   UK -->|down / up| DC[(Discord #ome-alerts)]
   WT1 & WT2 & WT3 -.->|backlog #100: update / error| DC
   GH[GitHub Actions] -->|failed run| MAIL[E-mail + red check]
@@ -45,19 +45,20 @@ flowchart LR
 | Monitor | Type | URL | Healthy when |
 |---|---|---|---|
 | dev – frontend | HTTP | `http://10.129.80.46/imls/` | 200 |
-| dev – API | HTTP | `http://10.129.80.46/api/list` | 200 |
+| dev – API | HTTP | `http://10.129.80.46/api/imls/v2/explore-oer-exchange/` | 200 |
 | staging – frontend | HTTP | `https://10.129.80.47/imls/` | 200 |
-| staging – API | HTTP | `https://10.129.80.47/api/list` | 200 |
+| staging – API | HTTP | `https://10.129.80.47/api/imls/v2/explore-oer-exchange/` | 200 |
 | production – frontend | HTTP | `https://10.129.80.54/imls/` | 200 |
-| production – API | HTTP | `https://10.129.80.54/api/list` | 200 |
+| production – API | HTTP | `https://10.129.80.54/api/imls/v2/explore-oer-exchange/` | 200 |
 | staging-2 – frontend | HTTP | `https://10.129.80.64/imls/` | 200 |
-| staging-2 – API | HTTP | `https://10.129.80.64/api/list` | 200 |
+| staging-2 – API | HTTP | `https://10.129.80.64/api/imls/v2/explore-oer-exchange/` | 200 |
 
 For the `https://` monitors, enable **Ignore TLS/SSL errors for HTTPS websites** in Uptime Kuma: the
 certificates come from our own certificate authority (ADR 0011).
 
-The API check uses `/api/list`: it returns the newsgroups from the NNTP server, so one
-check proves the whole chain nginx → FastAPI → NNTP works. A 502 means the API is down;
+The API check uses `/api/imls/v2/explore-oer-exchange/` (the Explore page of the frontend): it
+reads the channels from the NNTP server, so one check proves the whole chain nginx → FastAPI →
+NNTP works. (`/api/list` was removed from the API on 10-12-2026, fork PR #489.) A 502 means the API is down;
 an error from FastAPI usually means NNTP is unreachable.
 
 The dashboard also shows response times and uptime history per environment.

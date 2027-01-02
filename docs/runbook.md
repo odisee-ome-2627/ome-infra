@@ -488,7 +488,7 @@ sudo docker events --since 1h --filter type=container --filter type=image
 **Monitoring (optional).** The role `monitoring` installs Uptime Kuma on the hosts in the group
 `monitoring`. Run it on a different server than the ones it watches: a monitor on a server that
 goes down cannot warn you. After installing it, add two monitors per node: `http://<server-ip>/imls/`
-(frontend) and `http://<server-ip>/api/list` (API and NNTP behind it). See `docs/monitoring.md`.
+(frontend) and `http://<server-ip>/api/imls/v2/explore-oer-exchange/` (API and NNTP behind it). See `docs/monitoring.md`.
 
 ```bash
 ansible-playbook -i inventories/<env> playbooks/monitoring.yml
